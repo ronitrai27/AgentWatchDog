@@ -29,6 +29,7 @@ const RESULT_FILTERS = {
   fixed: ["pr_opened", "fixed_no_pr"],
   nothing_to_fix: ["nothing_to_fix"],
   cancelled: ["cancelled", "aborted"],
+  unknown: ["unknown"],
 } as const satisfies Record<string, readonly Result[]>;
 type ResultFilter = keyof typeof RESULT_FILTERS;
 
@@ -45,6 +46,7 @@ function resultOf(
   if (outcome === "nothing_to_fix") return "nothing_to_fix";
   if (outcome === "gave_up") return "gave_up";
   if (outcome === "infra") return "stopped_infra";
+  if (outcome === "unknown") return "unknown";
   return "finished";
 }
 
@@ -59,6 +61,7 @@ const RESULT_LABEL: Record<Result, string> = {
   stopped_infra: "Stopped by an infrastructure problem",
   cancelled: "Cancelled",
   aborted: "Aborted",
+  unknown: "Diagnosed, but the cause is not known (no fix)",
   finished: "Finished",
 };
 
@@ -217,6 +220,7 @@ export const runsQuery = defineTool({
       failed: n("failed", "gave_up", "stopped_infra"),
       ofWhichGaveUp: n("gave_up"),
       cancelledOrAborted: n("cancelled", "aborted"),
+      causeUnknown: n("unknown"),
       finishedOther: n("finished"),
     };
     return {

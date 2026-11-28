@@ -161,6 +161,22 @@ const CONNECTORS: Connector[] = [
   },
 ];
 
+/** How each app talks to Rox: Webhook (wakes the pipeline), MCP (answers chat questions), or Soon. */
+const BADGES: Record<string, string[]> = {
+  github: ["Webhook"],
+  slack: ["Webhook"],
+  sentry: ["Webhook", "MCP"],
+  betterstack: ["Webhook", "MCP"],
+  vercel: ["MCP"],
+  grafana: ["Webhook", "MCP"],
+  aws: ["MCP"],
+  telegram: ["Webhook"],
+  cloudflare: ["Soon"],
+  notion: ["Soon"],
+  linear: ["Soon"],
+  posthog: ["Soon"],
+};
+
 function ConnectorTile({
   src,
   dark,
@@ -200,11 +216,11 @@ function ConnectorTile({
 }
 
 export function ConnectionsView({
-  repo,
+  repo: _repo,
   slack,
   sentry,
   betterstack,
-  reportTo,
+  reportTo: _reportTo,
 }: {
   repo: string | null;
   slack: ReportConnection | null;
@@ -212,20 +228,18 @@ export function ConnectionsView({
   betterstack: BetterStackConnection | null;
   reportTo: ReportProvider | null;
 }) {
-  const [demo, setDemo] = useState<Record<string, boolean>>(() => ({
-    github: repo !== null,
-  }));
   const [slackOpen, setSlackOpen] = useState(false);
   const [sentryOpen, setSentryOpen] = useState(false);
   const [betterstackOpen, setBetterstackOpen] = useState(false);
-  // Slack, Sentry and Better Stack are real: their state comes from the server, never a local toggle.
+  // Every state comes from the server. GitHub is connected: the user signed in with it.
   const enabled: Record<string, boolean> = {
-    ...demo,
+    github: true,
     slack: slack !== null,
     sentry: sentry !== null,
     betterstack: betterstack !== null,
   };
 
+  // Only apps with a real connect flow open a dialog; the rest have nothing to connect yet.
   const toggle = (id: string) =>
     id === "slack"
       ? setSlackOpen(true)
@@ -233,7 +247,7 @@ export function ConnectionsView({
         ? setSentryOpen(true)
         : id === "betterstack"
           ? setBetterstackOpen(true)
-          : setDemo((prev) => ({ ...prev, [id]: !prev[id] }));
+          : undefined;
 
   const _activeCount = Object.values(enabled).filter(Boolean).length;
 
@@ -361,102 +375,85 @@ export function ConnectionsView({
           aria-label="Connectors"
           className="mt-3 grid list-none gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3"
         >
-          {CONNECTORS.map((item) => {
-            const isOn = Boolean(enabled[item.id]);
-            return (
-              <li
-                key={item.id}
-                className="flex flex-col justify-between rounded border border-ink/20 bg-white transition-colors hover:border-ink/35"
-              >
-                <div className="p-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <ConnectorTile
-                        src={item.src}
-                        dark={item.dark}
-                        fill={item.fill}
-                      />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h4 className="font-rox text-[15px] font-semibold leading-tight text-ink">
-                            {item.name}
-                          </h4>
-                          {item.recommended && (
-                            <span className="inline-flex items-center rounded-full border border-green-800/25 bg-paper px-2 py-0.5 text-[11px] font-medium leading-none text-black">
-                              Recommended
-                            </span>
-                          )}
+          {[...CONNECTORS]
+            // "Soon" apps go last.
+            .sort(
+              (a, b) =>
+                Number(BADGES[a.id]?.includes("Soon") ?? false) -
+                Number(BADGES[b.id]?.includes("Soon") ?? false),
+            )
+            .map((item) => {
+              const isOn = Boolean(enabled[item.id]);
+              return (
+                <li
+                  key={item.id}
+                  className="flex flex-col justify-between rounded border border-ink/20 bg-white transition-colors hover:border-ink/35"
+                >
+                  <div className="p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <ConnectorTile
+                          src={item.src}
+                          dark={item.dark}
+                          fill={item.fill}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="font-rox text-[15px] font-semibold leading-tight text-ink">
+                              {item.name}
+                            </h4>
+                            {item.recommended && (
+                              <span className="inline-flex items-center rounded-full border border-green-800/25 bg-paper px-2 py-0.5 text-[11px] font-medium leading-none text-black">
+                                Recommended
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 text-[11.5px] text-ink-muted">
+                            {item.category}
+                          </p>
                         </div>
-                        <p className="mt-0.5 text-[11.5px] text-ink-muted">
-                          {item.category}
-                        </p>
                       </div>
                     </div>
 
-                    {/* Minimal toggle switch */}
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={isOn}
-                      aria-label={`Enable ${item.name}`}
-                      onClick={() => toggle(item.id)}
-                      className={`focusable relative h-5 w-9 shrink-0 rounded-full p-0.5 transition-colors ${
-                        isOn ? "bg-ink" : "bg-ink/18 hover:bg-ink/28"
-                      }`}
-                    >
-                      <span
-                        className={`block size-4 rounded-full bg-white shadow-2xs transition-transform ${
-                          isOn ? "translate-x-4" : "translate-x-0"
-                        }`}
-                      />
-                    </button>
+                    <p className="mt-3.5 line-clamp-2 text-[13px] leading-relaxed text-ink-soft">
+                      {item.description}
+                    </p>
                   </div>
 
-                  <p className="mt-3.5 line-clamp-2 text-[13px] leading-relaxed text-ink-soft">
-                    {item.description}
-                  </p>
-                  {item.id === "slack" && slack && (
-                    <p className="mt-2 text-[12px] font-medium text-green-900">
-                      {slack.workspace ?? "Slack"} · #
-                      {slack.channelName ?? slack.channelId}
-                      {reportTo === "slack" ? " · gets the final report" : ""}
-                    </p>
-                  )}
-                  {item.id === "sentry" && sentry && (
-                    <p className="mt-2 text-[12px] font-medium text-green-900">
-                      {sentry.org} · {sentry.project} · wakes Rox
-                    </p>
-                  )}
-                  {item.id === "betterstack" && betterstack && (
-                    <p className="mt-2 text-[12px] font-medium text-green-900">
-                      {betterstack.kind === "heartbeat"
-                        ? "Heartbeat"
-                        : "Monitor"}{" "}
-                      · {betterstack.name} · wakes Rox
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center justify-between rounded-b-xl border-t border-ink/18 bg-paper/45 px-5 py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => toggle(item.id)}
-                    className={`focusable inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-[12px] font-medium transition-colors ${
-                      isOn
-                        ? "border bg-black text-white"
-                        : "border-ink/25 bg-white text-ink hover:bg-paper"
-                    }`}
-                  >
-                    <ArrowLeftRightIcon
-                      aria-hidden="true"
-                      className="size-3.5 opacity-75"
-                    />
-                    {isOn ? "Connected" : "Connect"}
-                  </button>
-                </div>
-              </li>
-            );
-          })}
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-ink/18 bg-paper/45 px-5 py-2.5">
+                    <button
+                      type="button"
+                      onClick={() => toggle(item.id)}
+                      className={`focusable inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-[12px] font-medium transition-colors ${
+                        isOn
+                          ? "border bg-black text-white"
+                          : "border-ink/25 bg-white text-ink hover:bg-paper"
+                      }`}
+                    >
+                      <ArrowLeftRightIcon
+                        aria-hidden="true"
+                        className="size-3.5 opacity-75"
+                      />
+                      {isOn ? "Connected" : "Connect"}
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      {(BADGES[item.id] ?? []).map((b) => (
+                        <span
+                          key={b}
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none ${
+                            b === "Soon"
+                              ? "border-ink/15 bg-paper text-ink-muted"
+                              : "border-ink/25 bg-white text-ink"
+                          }`}
+                        >
+                          {b}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
         </ul>
       </div>
 

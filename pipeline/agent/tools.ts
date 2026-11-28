@@ -4,7 +4,7 @@
 import { type ToolRuntime, tool } from "@langchain/core/tools";
 import * as z from "zod";
 import { CODE_TOOLS } from "./code-tools";
-import { tidy } from "./gates";
+import { tidy, typecheck } from "./gates";
 import { editDenied } from "./policy";
 import type { Spend } from "./spend";
 import type { Workspace } from "./workspace";
@@ -17,6 +17,8 @@ export const AgentContext = z.object({
   spend: z.custom<Spend>(),
   /** The workspaces whose tests may be run. */
   workspaces: z.array(z.string()),
+  /** The syntax pass: every edit is followed by a type check, and the Engineer reads its result. */
+  checkTypesAfterEdit: z.boolean().optional(),
 });
 export type AgentContext = z.infer<typeof AgentContext>;
 type Run = ToolRuntime<unknown, typeof AgentContext>;
@@ -108,7 +110,13 @@ export const editFile = tool(
     const r = await ws.file("edit", { path, old_text, new_text });
     if (!r.ok) return `REFUSED: ${r.error}`;
     await tidy(ws, [String(r.edited)]);
-    return `Edited ${r.edited}. Run the failing tests now.`;
+    if (rt.context.checkTypesAfterEdit) {
+      const errors = await typecheck(ws).catch(
+        (e) => `the type checker could not run: ${String(e).slice(0, 200)}`,
+      );
+      return `Edited ${r.edited}. Type check now: ${errors ?? "no type errors."}`;
+    }
+    return `Edited ${r.edited}. Run the failing tests and run_typecheck now.`;
   },
   {
     name: "edit_file",
@@ -119,6 +127,27 @@ export const editFile = tool(
       old_text: z.string().min(1),
       new_text: z.string(),
     }),
+  },
+);
+
+/** The same type check Verify runs, on the working copy as it is now. */
+export const runTypecheck = tool(
+  async (_input, rt: Run) => {
+    try {
+      const errors = await typecheck(rt.context.ws);
+      return errors
+        ? `Type errors remain:
+${errors}`
+        : "No type errors.";
+    } catch (e) {
+      return `REFUSED: the type checker could not run: ${String(e).slice(0, 200)}`;
+    }
+  },
+  {
+    name: "run_typecheck",
+    description:
+      "Run the repository's type checker (npm run typecheck, the same check Verify runs). Every file with errors is listed. Call it before you answer fixed.",
+    schema: z.object({}),
   },
 );
 
@@ -192,6 +221,6 @@ export const writeTest = tool(
  */
 export const READ_TOOLS = [listFiles, readFile, ...CODE_TOOLS];
 void searchCode;
-export const ENGINEER_TOOLS = [...READ_TOOLS, editFile, runTests];
+export const ENGINEER_TOOLS = [...READ_TOOLS, editFile, runTests, runTypecheck];
 /** Reads the code, writes one new test, runs it. No edit of anything that exists. */
 export const REPRODUCER_TOOLS = [...READ_TOOLS, writeTest, runTests];

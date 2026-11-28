@@ -10,7 +10,12 @@ import { promisify } from "node:util";
 import { Context } from "@temporalio/activity";
 import { ApplicationFailure } from "@temporalio/common";
 import {
+  betterstackFromEnv,
+  getIncident,
+} from "../../agent/src/integrations/betterstack";
+import {
   incidentFacts,
+  issuesInWindow,
   sentryFromEnv,
 } from "../../agent/src/integrations/sentry";
 import { analyzeStep, type GateStep, gateStep } from "../agent/analyze";
@@ -23,7 +28,12 @@ import {
 } from "../agent/check-plan";
 import { checkpoints } from "../agent/checkpoints";
 import { runCheck2 } from "../agent/checks2";
-import type { Incident, Publisher } from "../agent/graph";
+import type {
+  Evidence,
+  Incident,
+  IncidentSource,
+  Publisher,
+} from "../agent/graph";
 import { type HuntResult, runHunt } from "../agent/hunt";
 import { REPO, startCase } from "../agent/lab-run";
 import { type ReportTarget, sendRunNote } from "../agent/notify";
@@ -638,7 +648,12 @@ export async function labFix(input: FixInput): Promise<FixResult> {
       }
     }
     await mkdir(runDir(run), { recursive: true });
-    await setRunOutcome(run, result.outcome, result.pr?.url ?? null);
+    await setRunOutcome(
+      run,
+      result.outcome,
+      result.pr?.url ?? null,
+      result.reason || null,
+    );
     // A seeded lab case has no labFinish: the fix agent's end is the run's end.
     if (input.caseId) await finishRun(run, "succeeded", null);
     const patch = result.attempts.at(-1)?.patch ?? "";
@@ -1044,12 +1059,17 @@ export async function incidentHead(
 export type IncidentInput = {
   run: string;
   repo: string | null;
+  /** Which app reported it; Sentry when not said (runs started before sources existed). */
+  source?: IncidentSource;
   trigger: string;
   why: string;
+  /** Sentry: the issue id. Better Stack: the incident id. */
   issueId: string;
   title: string;
   link: string | null;
   report: ReportTarget | null;
+  /** Better Stack: the user's connected Sentry project, to look for the error behind the outage. */
+  sentryProjectId?: string | null;
 };
 
 /**
@@ -1115,6 +1135,8 @@ async function recentCommits(
  * changed near the code that threw (from GitHub). The result goes to the fix agent as data.
  */
 export async function incidentBrief(input: IncidentInput): Promise<Incident> {
+  // Each app has its own intake; everything after it is shared.
+  if (input.source === "betterstack") return betterstackBrief(input);
   const t0 = Date.now();
   await emit(input.run, {
     step: "incident",
@@ -1183,7 +1205,41 @@ export async function incidentBrief(input: IncidentInput): Promise<Incident> {
     status: "pass",
     data: { summary: recent.commits.join("\n"), scope: recent.scope },
   });
+  // The same facts as evidence diagnose can cite, if the run ends without a fix.
+  const evidence: Evidence[] = [
+    {
+      id: "E1",
+      kind: "incident",
+      title: `Sentry issue ${input.issueId}: ${facts.title || input.title}`,
+      detail: [
+        facts.exception,
+        facts.frame ? `at ${facts.frame}` : null,
+        facts.stack.length ? facts.stack.join("\n") : null,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      link: input.link ?? facts.link,
+    },
+    {
+      id: "E2",
+      kind: "note",
+      title: "Impact",
+      detail: impact.length ? impact.join(", ") : "not known",
+    },
+    ...recent.commits.map((c, i) => ({
+      id: `E${3 + i}`,
+      kind: "commit" as const,
+      title: `Recent commit to ${recent.scope}`,
+      detail: c,
+    })),
+  ];
   const incident: Incident = {
+    source: "sentry",
+    symptom: null,
+    startedAt: facts.firstSeen,
+    url: null,
+    sentryIssueId: input.issueId,
+    evidence,
     trigger: input.trigger,
     issueId: input.issueId,
     title: facts.title || input.title,
@@ -1201,21 +1257,233 @@ export async function incidentBrief(input: IncidentInput): Promise<Incident> {
     commits: recent.commits,
   };
   if (input.report)
-    await sendRunNote(input.report, {
-      run: input.run,
-      headline: `Sentry ${input.trigger.replace("sentry:", "").replace("_", " ")}: ${facts.title}`,
-      lines: [
-        `Why Rox woke up: ${input.why}`,
-        ...(input.repo ? [`Repository: ${input.repo}`] : []),
-        ...(facts.exception ? [`Exception: ${facts.exception}`] : []),
-        ...(facts.frame ? [`Where: ${facts.frame}`] : []),
-        ...(facts.service ? [`Service: ${facts.service}`] : []),
-        ...(facts.release ? [`Release: ${facts.release}`] : []),
-        ...(facts.environment ? [`Environment: ${facts.environment}`] : []),
-        ...(impact.length ? [`Impact: ${impact.join(", ")}`] : []),
-        "Rox is reproducing it in a test and working on a fix.",
-      ],
-      link: input.link ?? facts.link ?? undefined,
-    });
+    await sendRunNote(
+      input.report,
+      {
+        run: input.run,
+        headline: `Sentry ${input.trigger.replace("sentry:", "").replace("_", " ")}: ${facts.title}`,
+        lines: [
+          `Why Rox woke up: ${input.why}`,
+          ...(input.repo ? [`Repository: ${input.repo}`] : []),
+          ...(facts.exception ? [`Exception: ${facts.exception}`] : []),
+          ...(facts.frame ? [`Where: ${facts.frame}`] : []),
+          ...(facts.service ? [`Service: ${facts.service}`] : []),
+          ...(facts.release ? [`Release: ${facts.release}`] : []),
+          ...(facts.environment ? [`Environment: ${facts.environment}`] : []),
+          ...(impact.length ? [`Impact: ${impact.join(", ")}`] : []),
+          "Rox is reproducing it in a test and working on a fix.",
+        ],
+        link: input.link ?? facts.link ?? undefined,
+      },
+      "note.sent",
+    );
   return incident;
+}
+
+/** Commits on the default branch just before `until`, each with its changed files and diff. */
+async function commitsBefore(
+  repo: string,
+  until: string | null,
+  n = 3,
+): Promise<{ line: string; diff: string }[]> {
+  const token = await readToken(repo);
+  type C = {
+    sha: string;
+    commit: { message: string; author?: { date?: string } };
+  };
+  const list = await appApi<C[]>(
+    "GET",
+    `/repos/${repo}/commits?per_page=${n}${until ? `&until=${encodeURIComponent(until)}` : ""}`,
+    token,
+  ).catch(() => [] as C[]);
+  return Promise.all(
+    list.map(async (c) => {
+      const line = `${c.sha.slice(0, 7)} ${c.commit.author?.date?.slice(0, 16).replace("T", " ") ?? ""} ${c.commit.message.split("\n")[0]?.slice(0, 100)}`;
+      const one = await appApi<{
+        files?: { filename: string; patch?: string }[];
+      }>("GET", `/repos/${repo}/commits/${c.sha}`, token).catch(() => ({
+        files: [],
+      }));
+      const diff = (one.files ?? [])
+        .slice(0, 6)
+        .map((f) => `--- ${f.filename}\n${(f.patch ?? "").slice(0, 700)}`)
+        .join("\n")
+        .slice(0, 2400);
+      return { line, diff };
+    }),
+  );
+}
+
+/** One request to the monitored URL from the worker: status, time and the start of the body. */
+async function probe(url: string): Promise<string> {
+  const t0 = Date.now();
+  try {
+    const res = await fetch(url, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    const body = (await res.text().catch(() => "")).slice(0, 400);
+    return `HTTP ${res.status} in ${Date.now() - t0} ms${body ? `\n${body}` : ""}`;
+  } catch (error) {
+    return `No answer after ${Date.now() - t0} ms: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * Better Stack's intake: an outage, which says what is down but not why. Reads the incident back
+ * from Better Stack, then gathers evidence with plain code: Sentry errors in the same window (when
+ * the user connected Sentry), the commits just before it started (with their diffs), and a probe
+ * of the URL when the incident has one. The evidence node weighs it; diagnose explains it.
+ */
+async function betterstackBrief(input: IncidentInput): Promise<Incident> {
+  const t0 = Date.now();
+  const s = betterstackFromEnv();
+  if (!s) throw new Error("BETTERSTACK_API_TOKEN is not set in .env");
+  const bs = await getIncident(s, input.issueId);
+  const symptom = `${bs.source?.kind ?? "monitor"} "${bs.name}" is down${bs.cause ? `: ${bs.cause}` : ""}`;
+  await emit(input.run, {
+    step: "incident",
+    kind: "incident.received",
+    title: `Better Stack outage: ${symptom}`,
+    status: "running",
+    data: { why: input.why, incidentId: bs.id, startedAt: bs.startedAt },
+  });
+
+  const evidence: Evidence[] = [];
+  const add = (e: Omit<Evidence, "id">) =>
+    evidence.push({ id: `E${evidence.length + 1}`, ...e });
+  add({
+    kind: "incident",
+    title: `Better Stack incident ${bs.id}: ${symptom}`,
+    detail: [
+      `Started: ${bs.startedAt ?? "unknown"}`,
+      `Now: ${bs.resolvedAt ? `resolved at ${bs.resolvedAt}` : bs.status}`,
+      bs.url
+        ? `URL: ${bs.url}`
+        : "No URL (a heartbeat: the app reports in, nothing to call)",
+      bs.responseContent ? `Response: ${bs.responseContent}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    link: input.link,
+  });
+
+  // 1. Errors in Sentry around the time it went down, if the user connected Sentry.
+  const sentry = sentryFromEnv();
+  if (sentry && input.sentryProjectId && bs.startedAt) {
+    const at = Date.parse(bs.startedAt);
+    const issues = await issuesInWindow(
+      sentry,
+      input.sentryProjectId,
+      new Date(at - 15 * 60_000).toISOString(),
+      new Date(at + 5 * 60_000).toISOString(),
+      3,
+    ).catch(() => []);
+    for (const issue of issues) {
+      const f = await incidentFacts(sentry, issue.id).catch(() => null);
+      add({
+        kind: "sentry_error",
+        title: `Sentry issue ${issue.id}: ${f?.exception ?? issue.title}`,
+        detail: [
+          f?.frame ? `at ${f.frame}` : issue.culprit,
+          f?.stack.length ? f.stack.join("\n") : null,
+          f?.lastSeen ? `last seen ${f.lastSeen}` : null,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        link: f?.link ?? null,
+        error: {
+          issueId: issue.id,
+          exception: f?.exception ?? null,
+          frame: f?.frame ?? null,
+          stack: f?.stack ?? [],
+          release: f?.release ?? null,
+          environment: f?.environment ?? null,
+        },
+      });
+    }
+    if (!issues.length)
+      add({
+        kind: "note",
+        title: "Sentry: no errors in the window",
+        detail: `No Sentry issue was seen from 15 minutes before to 5 minutes after ${bs.startedAt}.`,
+      });
+  } else
+    add({
+      kind: "note",
+      title: "Sentry not checked",
+      detail: sentry
+        ? "The user has not connected a Sentry project, so errors could not be matched."
+        : "Sentry is not set up on this server.",
+    });
+
+  // 2. What changed in the code just before it went down.
+  if (input.repo)
+    for (const c of await commitsBefore(input.repo, bs.startedAt).catch(
+      () => [],
+    ))
+      add({
+        kind: "commit",
+        title: `Commit ${c.line}`,
+        detail: c.diff || c.line,
+      });
+
+  // 3. The monitored URL, right now.
+  if (bs.url)
+    add({
+      kind: "probe",
+      title: `Probe of ${bs.url}`,
+      detail: await probe(bs.url),
+    });
+
+  await emit(input.run, {
+    step: "incident",
+    kind: "incident.evidence",
+    title: `Gathered ${evidence.length} pieces of evidence`,
+    status: "pass",
+    ms: Date.now() - t0,
+    data: {
+      evidence: evidence.map(({ id, kind, title }) => ({ id, kind, title })),
+    },
+  });
+
+  if (input.report)
+    await sendRunNote(
+      input.report,
+      {
+        run: input.run,
+        headline: `Better Stack: ${symptom}`,
+        lines: [
+          `Why Rox woke up: ${input.why}`,
+          ...(input.repo ? [`Repository: ${input.repo}`] : []),
+          `Started: ${bs.startedAt ?? "unknown"}`,
+          "Rox is looking for the cause and will report back.",
+        ],
+      },
+      "note.sent",
+    );
+
+  return {
+    source: "betterstack",
+    symptom,
+    startedAt: bs.startedAt,
+    url: bs.url,
+    sentryIssueId: null,
+    evidence,
+    trigger: input.trigger,
+    issueId: bs.id,
+    title: bs.name,
+    why: input.why,
+    link: input.link,
+    exception: null,
+    frame: null,
+    stack: [],
+    release: null,
+    environment: null,
+    users: null,
+    count: null,
+    firstSeen: bs.startedAt,
+    regressed: false,
+    commits: evidence.filter((e) => e.kind === "commit").map((e) => e.title),
+  };
 }

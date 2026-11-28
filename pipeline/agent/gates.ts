@@ -78,12 +78,103 @@ export async function typecheck(ws: Workspace): Promise<string | null> {
   if (r.code === null || r.code === 124)
     throw new InfraError(`the type checker did not finish (exit ${r.code})`);
   if (r.code === 0) return null;
-  const lines = r.stdout.split("\n");
-  const errors = lines.filter((l) => /error TS\d+/.test(l));
-  return (errors.length ? errors : lines)
-    .slice(0, 12)
-    .join("\n")
-    .slice(0, 1500);
+  return formatTypeErrors(r.stdout);
+}
+
+/** The cap on the type checker's text an agent reads. Every file is always named, even past it. */
+const TYPE_ERRORS_CHARS = 8000;
+const TS_LINE = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$/;
+
+/**
+ * The type checker's output, grouped by file, every file named. `npm run typecheck` prints a
+ * "== <package>" line before each package, and tsc prints paths relative to that package, so the
+ * package is put in front to give a path from the repository root. The same error printed twice
+ * (a package and the root project both check it) is kept once.
+ */
+export function formatTypeErrors(output: string): string {
+  const byFile = new Map<string, string[]>();
+  const seen = new Set<string>();
+  let pkg = ".";
+  for (const raw of output.split("\n")) {
+    const line = raw.trim();
+    const header = /^== (.+)$/.exec(line);
+    if (header) {
+      pkg = (header[1] as string).trim();
+      continue;
+    }
+    const m = TS_LINE.exec(line);
+    if (!m) continue;
+    const [, file, row, col, code, message] = m as unknown as string[];
+    if (seen.has(line)) continue;
+    seen.add(line);
+    const full =
+      pkg === "." || file.startsWith(`${pkg}/`) ? file : `${pkg}/${file}`;
+    const list = byFile.get(full) ?? [];
+    list.push(`  ${row}:${col} ${code} ${message}`);
+    byFile.set(full, list);
+  }
+  if (!byFile.size) {
+    const lines = output.split("\n").filter((l) => l.trim());
+    return lines.slice(-30).join("\n").slice(-TYPE_ERRORS_CHARS);
+  }
+  const total = [...byFile.values()].reduce((n, l) => n + l.length, 0);
+  const head = `${total} type errors in ${byFile.size} files: ${[...byFile.keys()].join(", ")}`;
+  let text = head;
+  for (const [file, list] of byFile) {
+    const block = `\n${file} (${list.length} errors):\n${list.join("\n")}`;
+    if (text.length + block.length > TYPE_ERRORS_CHARS) {
+      text += `\n${file} (${list.length} errors, not shown: run run_typecheck to see them)`;
+      continue;
+    }
+    text += block;
+  }
+  return text;
+}
+
+/** Each file with type errors and its count, read back from formatTypeErrors' text. */
+export function typeErrorCounts(text: string | null): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const m of (text ?? "").matchAll(/^(\S.*?) \((\d+) errors/gm))
+    counts.set(m[1] as string, Number(m[2]));
+  return counts;
+}
+
+/**
+ * Error codes that only a parse error gives (a missing bracket, an unterminated string): fixing
+ * them needs no diagnosis, only careful edits.
+ */
+const PARSE_CODES = new Set([
+  "TS1002",
+  "TS1003",
+  "TS1005",
+  "TS1009",
+  "TS1010",
+  "TS1011",
+  "TS1012",
+  "TS1068",
+  "TS1109",
+  "TS1110",
+  "TS1126",
+  "TS1127",
+  "TS1128",
+  "TS1131",
+  "TS1134",
+  "TS1135",
+  "TS1136",
+  "TS1137",
+  "TS1138",
+  "TS1144",
+  "TS1160",
+  "TS1161",
+  "TS1434",
+]);
+
+/** True when every type error is a parse error. */
+export function syntaxOnly(text: string | null): boolean {
+  const codes = [...(text ?? "").matchAll(/^\s+\d+:\d+ (TS\d+) /gm)].map(
+    (m) => m[1] as string,
+  );
+  return codes.length > 0 && codes.every((c) => PARSE_CODES.has(c));
 }
 
 /** Lets the formatter fix style in the files the agent changed. No model is spent on it. */

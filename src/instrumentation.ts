@@ -10,4 +10,13 @@ export async function register() {
       `Rox could not start: ${error instanceof Error ? error.message : error}`,
     );
   }
+  // Better Stack incidents, once a minute (its free plan cannot send webhooks). No model involved.
+  try {
+    const { startBetterStackPoller } = await import("./lib/betterstack-poller");
+    startBetterStackPoller();
+  } catch (error) {
+    console.error(
+      `Better Stack polling could not start: ${error instanceof Error ? error.message : error}`,
+    );
+  }
 }

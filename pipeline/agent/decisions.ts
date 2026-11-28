@@ -237,6 +237,20 @@ export const ROUTE_QUESTIONS: Question[] = [
 /** Below this the router's choice is not trusted and the old route (investigate) is taken. */
 export const ROUTE_MIN_P = 0.6;
 
+/**
+ * An outage (Better Stack): is one piece of evidence (a Sentry error in the same window, a recent
+ * commit, a probe) related to it? Asked once per piece; code keeps those above EVIDENCE_MIN_P.
+ */
+export const EVIDENCE_QUESTIONS: Question[] = [
+  {
+    type: "predicate",
+    name: "related",
+    instructions:
+      "The input describes a production outage (a monitor or heartbeat that went down), then ONE piece of evidence. Is this evidence likely related to the outage, as its cause or a direct sign of it? Answer yes only when the evidence plausibly explains the outage or happened as part of it (same time, same service or code path). A routine unrelated change or an error in another part of the system is no.",
+  },
+];
+export const EVIDENCE_MIN_P = 0.5;
+
 /** Sentry incidents, before any agent runs: is this a bug the code can fix? */
 export const INCIDENT_QUESTIONS: Question[] = [
   {

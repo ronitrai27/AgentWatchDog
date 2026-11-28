@@ -20,10 +20,9 @@ import type {
 
 /** What Rox really does with Better Stack today. */
 export const BETTERSTACK_CAPABILITIES = [
-  "Wakes when the heartbeat or monitor you choose goes down, if “Monitor incident started” is on in Settings > Workflow.",
-  "Reads each incident back from Better Stack's API before acting on it, so a forged webhook cannot wake Rox.",
-  "Registers its own webhook in your Better Stack account when you connect. Nothing else in Better Stack is changed.",
-  "Answers your questions in chat through Better Stack's MCP server with the same token (coming next: the chat side is not built yet).",
+  "Wakes when your heartbeat or monitor goes down.",
+  "Checks for incidents every minute, at no AI cost.",
+  "Answers chat questions through its MCP server.",
 ];
 
 const keyOf = (kind: string, id: string) => `${kind}:${id}`;
@@ -77,8 +76,7 @@ export function BetterStackDialog({
 
   const heartbeats = check?.sources.filter((s) => s.kind === "heartbeat") ?? [];
   const monitors = check?.sources.filter((s) => s.kind === "monitor") ?? [];
-  const canConnect =
-    check?.ready && check.secret && Boolean(check.webhookUrl) && picked;
+  const canConnect = check?.ready && picked;
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center p-4">
@@ -171,14 +169,13 @@ export function BetterStackDialog({
                     : (check.mcp?.error ?? "not checked"),
                 },
                 {
-                  ok: check.secret,
-                  label: "Webhook secret (BETTERSTACK_WEBHOOK_SECRET)",
-                  note: check.secret ? "found" : "missing",
-                },
-                {
-                  ok: Boolean(check.webhookUrl),
-                  label: "Webhook address (BETTERSTACK_WEBHOOK_URL)",
-                  note: check.webhookUrl ? "found" : "missing",
+                  // Polling always works; a webhook (paid plans) is only faster.
+                  ok: check.ready,
+                  label: "Incidents reach Rox",
+                  note:
+                    check.secret && check.webhookUrl
+                      ? "webhook if your plan allows, else checked every minute"
+                      : "checked every minute",
                 },
               ].map((row) => (
                 <li key={row.label} className="flex items-center gap-2">

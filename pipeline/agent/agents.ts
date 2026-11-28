@@ -15,6 +15,7 @@ import {
 } from "langchain";
 import * as z from "zod";
 import { emit } from "../src/events";
+import { isNetworkError } from "./net";
 import { BudgetError, placeholder, type Usage } from "./spend";
 import {
   AgentContext,
@@ -105,6 +106,22 @@ const ledger = (maxTokens: number) =>
         .at(-1) as Usage | undefined;
       if (!usage) throw new BudgetError("a model call came back without usage");
       await spend.record(step, usage, Date.now() - t0);
+      // The model's reasoning summary, when the model gives one (models.ts), into the run trace.
+      const reasoning = replies
+        .flatMap((m) => (m as AIMessage).contentBlocks ?? [])
+        .filter((b) => b.type === "reasoning")
+        .map((b) =>
+          String((b as { reasoning?: unknown }).reasoning ?? "").trim(),
+        )
+        .filter(Boolean)
+        .join("\n\n");
+      if (reasoning)
+        await emit(request.runtime.context.run, {
+          step,
+          kind: "model.reasoning",
+          title: reasoning.replace(/\s+/g, " ").slice(0, 280),
+          data: { text: reasoning.slice(0, 4000) },
+        });
       return reply;
     },
     wrapToolCall: async (request, handler) => {
@@ -130,9 +147,10 @@ const ledger = (maxTokens: number) =>
 
 const transient = (e: unknown) =>
   !(e instanceof BudgetError) &&
-  /429|5\d\d|timeout|timed out|ECONN|fetch failed|network|Connection/i.test(
-    `${(e as { status?: number })?.status ?? ""} ${(e as Error)?.message ?? e}`,
-  );
+  (isNetworkError(e) ||
+    /429|5\d\d|timeout|timed out|ECONN|fetch failed|network|Connection/i.test(
+      `${(e as { status?: number })?.status ?? ""} ${(e as Error)?.message ?? e}`,
+    ));
 
 /**
  * On its last call an agent can only answer. It ends with what it knows (often "cannot tell")
@@ -176,7 +194,9 @@ export const investigator = createAgent({
   tools: READ_TOOLS,
   contextSchema: AgentContext,
   checkpointer: false, // The graph's node is the unit of recovery.
-  middleware: rails(900, 10),
+  // 900 was too small: with several broken files the answer (cause, 4 quoted lines, plan) was cut
+  // mid-way, so there was no answer at all. Only tokens actually written are paid.
+  middleware: rails(2500, 10),
   responseFormat: toolStrategy(Findings),
   systemPrompt: `You find the root cause of failing tests. You can read the code but not change it.
 
@@ -239,12 +259,17 @@ export const engineer = createAgent({
     ...rails(1200, 12),
     toolCallLimitMiddleware({
       toolName: "edit_file",
-      runLimit: 6,
+      runLimit: 14,
       exitBehavior: "continue",
     }),
     toolCallLimitMiddleware({
       toolName: "run_tests",
       runLimit: 4,
+      exitBehavior: "continue",
+    }),
+    toolCallLimitMiddleware({
+      toolName: "run_typecheck",
+      runLimit: 6,
       exitBehavior: "continue",
     }),
   ],
@@ -254,8 +279,10 @@ export const engineer = createAgent({
 How to work:
 1. Read the file you will change.
 2. Make the smallest edit that fixes the cause, not the symptom. Keep the style of the code around it.
-3. Run the failing tests. If they still fail, read the message and think again.
-4. Answer "fixed" only after you saw them pass. Answer "give_up" when the cause seems to be somewhere you may not change.
+3. Run the failing tests, and run_typecheck. If either still fails, read the message and think again.
+4. Answer "fixed" only after the tests passed AND run_typecheck said "No type errors." (code checks this again; a "fixed" with type errors left is thrown away). Answer "give_up" when the cause seems to be somewhere you may not change.
+
+Every file listed with type errors must be fixed, not only the ones the diagnosis names.
 
 Rules (checked by code, a break means the fix is thrown away):
 - Never change tests, configuration, dependencies, CI, migrations or auth code.

@@ -61,15 +61,26 @@ export async function setRunStatus(run: string, status: "running" | "paused") {
   );
 }
 
-/** What the fix agent concluded, and its pull request when it opened one. */
+/**
+ * What the fix agent concluded, its pull request when it opened one, and why it stopped when it
+ * did not fix (so the run sheet and the chat can say why, not only "Gave up").
+ */
 export async function setRunOutcome(
   run: string,
   outcome: string | null,
   prUrl: string | null,
+  reason: string | null = null,
 ) {
   await db().query(
-    "UPDATE runs SET outcome = coalesce($2, outcome), pr_url = coalesce($3, pr_url) WHERE run_id = $1",
-    [run, outcome, prUrl],
+    `UPDATE runs SET outcome = coalesce($2, outcome), pr_url = coalesce($3, pr_url),
+                     reason = coalesce($4, reason)
+      WHERE run_id = $1`,
+    [
+      run,
+      outcome,
+      prUrl,
+      outcome === "fixed" ? null : reason?.slice(0, 1000) || null,
+    ],
   );
 }
 
@@ -104,7 +115,8 @@ export async function finishRun(
   reason: string | null,
 ) {
   await db().query(
-    `UPDATE runs SET status = $2, reason = $3, finished_at = now(),
+    // A run that ends "completed" keeps the fix agent's own reason (set with its outcome).
+    `UPDATE runs SET status = $2, reason = coalesce($3, reason), finished_at = now(),
             duration_ms = (extract(epoch from now() - started_at) * 1000)::bigint
       WHERE run_id = $1 AND finished_at IS NULL`,
     [run, status, reason],

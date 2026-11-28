@@ -227,6 +227,36 @@ type LatestEvent = {
   }[];
 };
 
+/**
+ * Issues of one project seen between `start` and `end` (ISO), most recent first, at most `limit`.
+ * Used to look for the error behind an outage another app reported.
+ */
+export async function issuesInWindow(
+  s: SentryEnv,
+  projectId: string,
+  start: string,
+  end: string,
+  limit = 5,
+  signal?: AbortSignal,
+): Promise<{ id: string; title: string; culprit: string | null }[]> {
+  const q = new URLSearchParams({
+    project: projectId,
+    start,
+    end,
+    sort: "date",
+    limit: String(limit),
+    query: "",
+  });
+  const rows = await call<
+    { id: string | number; title?: string; culprit?: string }[]
+  >(s, `/organizations/${s.org}/issues/?${q}`, signal);
+  return rows.slice(0, limit).map((r) => ({
+    id: String(r.id),
+    title: r.title ?? "Untitled issue",
+    culprit: r.culprit ?? null,
+  }));
+}
+
 /** The latest event of an issue: exception, top in-app frame, release and tags. */
 export async function incidentFacts(
   s: SentryEnv,

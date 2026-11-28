@@ -99,6 +99,18 @@ function outcomeBadge(r: RunView): {
       cls: "border-green-300 text-green-700",
       note: "Nothing to fix",
     };
+  if (r.outcome === "unknown")
+    return {
+      label: "Diagnosed",
+      cls: "border-amber-300 text-amber-700",
+      note: "Cause not known, reported",
+    };
+  if (r.outcome === "infra")
+    return {
+      label: "Infra issue",
+      cls: "border-red-300 text-red-700",
+      note: r.reason ?? "Rox's own infrastructure failed, not your code",
+    };
   if (r.outcome === "gave_up")
     return {
       label: "Gave up",

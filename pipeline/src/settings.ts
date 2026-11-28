@@ -10,7 +10,11 @@ import { createChatModel, providerForModel } from "../../agent/src/graph/llm";
 import { createStore } from "../../agent/src/store/sessions";
 import { decryptSecret } from "../../agent/src/vault";
 import type { PrAction } from "../../src/lib/agent-config";
-import { PROVIDERS } from "../../src/lib/models";
+import {
+  PROVIDERS,
+  REASONING_EFFORT,
+  supportsReasoning,
+} from "../../src/lib/models";
 import { decisionsFor } from "../agent/decisions";
 import type { RunModels } from "../agent/spend";
 import { need } from "./env";
@@ -105,6 +109,9 @@ export async function runModels(
 ): Promise<RunModels> {
   const key = await apiKey(userId, modelId);
   const openai = providerForModel(modelId) === "openai";
+  // A reasoning summary only where the model returns one (models.ts), at REASONING_EFFORT (medium,
+  // never high): reasoning tokens count toward each agent's output cap.
+  const reasons = supportsReasoning(modelId);
   return {
     modelId,
     llm: (maxTokens) =>
@@ -118,12 +125,20 @@ export async function runModels(
             // GPT-5/6 reasoning models refuse tools together with reasoning on Chat Completions
             // ("use /v1/responses"); every sub-agent has tools, so they go through the Responses API.
             useResponsesApi: true,
+            ...(reasons
+              ? {
+                  reasoning: {
+                    effort: REASONING_EFFORT,
+                    summary: "auto" as const,
+                  },
+                }
+              : {}),
             // One tool call at a time: two edits of one file must never race.
             modelKwargs: { parallel_tool_calls: false },
           })
         : createChatModel(modelId, key, {
             maxOutputTokens: maxTokens,
-            reasoningSummary: false,
+            reasoningSummary: reasons,
           }),
     // Always gpt-6-luna, with the user's OpenAI key (or this machine's).
     decide: decisionsFor(openai ? key : await openaiKey(userId)),

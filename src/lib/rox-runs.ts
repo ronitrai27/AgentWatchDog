@@ -84,6 +84,10 @@ export async function startPrRun(
 export type IncidentRun = {
   /** The repository the user chose; the pipeline checks out its default branch. */
   repo: string;
+  /** Which app reported it. Sentry when not said. */
+  source?: "sentry" | "betterstack";
+  /** Better Stack: the user's Sentry project, to match errors to the outage. */
+  sentryProjectId?: string | null;
   trigger: string;
   why: string;
   issueId: string;
@@ -108,7 +112,7 @@ export async function startIncidentRun(
   const connection = await Connection.connect({ address: ADDRESS });
   try {
     const client = new Client({ connection, namespace: NAMESPACE });
-    const workflowId = `incident:sentry:${r.projectId}:${r.issueId}`;
+    const workflowId = `incident:${r.source ?? "sentry"}:${r.projectId}:${r.issueId}`;
     const { projectId: _p, ...args } = r;
     try {
       await client.workflow.start("incidentRun", {

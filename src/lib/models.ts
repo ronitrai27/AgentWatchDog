@@ -17,35 +17,75 @@ export const PROVIDERS = {
 
 export type Provider = keyof typeof PROVIDERS;
 
+// reasoning: Rox asks the model for a summary of its reasoning and shows it (chat "Thinking",
+// pipeline "Reasoning" events). Set only where the model really returns one: checked 2026-11-28
+// through the Responses API with tools, GPT-6 Luna and GPT-4.1 mini return none, GPT-5.4 mini does.
 export const MODELS = [
-  { id: "gpt-6-sol", label: "GPT-6 Sol", provider: "openai" },
-  { id: "gpt-6-luna", label: "GPT-6 Luna", provider: "openai" },
-  { id: "gpt-5.4-mini", label: "GPT-5.4 mini", provider: "openai" },
+  { id: "gpt-6-sol", label: "GPT-6 Sol", provider: "openai", reasoning: true },
+  {
+    id: "gpt-6-luna",
+    label: "GPT-6 Luna",
+    provider: "openai",
+    reasoning: false,
+  },
+  {
+    id: "gpt-5.4-mini",
+    label: "GPT-5.4 mini",
+    provider: "openai",
+    reasoning: true,
+  },
   {
     id: "gpt-4.1-mini",
     label: "GPT-4.1 mini",
     provider: "openai",
     // The model the lab agent was built and proven with (Tests/). Cheap, no reasoning mode.
+    reasoning: false,
     tag: "Cheap",
     // Keys checked before this date never listed it, so they are not taken as refusing it.
     addedAt: "2026-11-27",
   },
-  { id: "claude-opus-5-5", label: "Claude Opus 5.5", provider: "anthropic" },
+  {
+    id: "claude-opus-5-5",
+    label: "Claude Opus 5.5",
+    provider: "anthropic",
+    reasoning: true,
+  },
   {
     id: "claude-sonnet-5-5",
     label: "Claude Sonnet 5.5",
     provider: "anthropic",
+    reasoning: true,
   },
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", provider: "anthropic" },
-  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen", provider: "google" },
-  { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash", provider: "google" },
+  {
+    id: "gemini-4-hydrogen",
+    label: "Gemini 4 Hydrogen",
+    provider: "google",
+    reasoning: true,
+  },
+  {
+    id: "gemini-3.8-flash",
+    label: "Gemini 3.8 Flash",
+    provider: "google",
+    reasoning: true,
+  },
 ] as const satisfies {
   id: string;
   label: string;
   provider: Provider;
+  reasoning: boolean;
   tag?: string;
   addedAt?: string;
 }[];
+
+/**
+ * The one reasoning effort Rox ever asks for, in chat and in the pipeline, on every provider.
+ * Owner's rule: medium, never high (cost, and reasoning tokens count toward each output cap).
+ */
+export const REASONING_EFFORT = "medium" as const;
+
+/** Whether Rox asks this model for its reasoning (false for unknown models). */
+export const supportsReasoning = (id: string | null | undefined): boolean =>
+  MODELS.find((model) => model.id === id)?.reasoning ?? false;
 
 export type ModelId = (typeof MODELS)[number]["id"];
 
@@ -63,8 +103,6 @@ const PRICES: Partial<Record<ModelId, { input: number; output: number }>> = {
   "gpt-4.1-mini": { input: 0.4, output: 1.6 },
   "claude-opus-5-5": { input: 4, output: 20 },
   "claude-sonnet-5-5": { input: 2, output: 10 },
-  // The rate above 100,000 tokens; shorter prompts cost less.
-  "claude-haiku-5-5": { input: 0.5, output: 2.5 },
   "gemini-3.8-flash": { input: 1.5, output: 7.5 },
 };
 

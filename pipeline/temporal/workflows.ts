@@ -412,18 +412,19 @@ export async function incidentRun(
   input: IncidentStart,
 ): Promise<CheckResult[]> {
   const { userId, eventId, repo, report, ...incident } = input;
+  const source = input.source ?? "sentry";
   const head = await steps.incidentHead(repo);
   return labChecks({
     repo,
     head: head.sha,
     base: null,
     pr: null,
-    title: `Sentry: ${input.title}`,
+    title: `${source === "betterstack" ? "Better Stack" : "Sentry"}: ${input.title}`,
     profile: "fast",
     fix: true,
     baseBranch: head.branch,
     origin: {
-      source: "sentry",
+      source,
       trigger: input.trigger,
       invokedBy: "webhook",
       eventId: eventId ?? input.issueId,

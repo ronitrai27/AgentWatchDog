@@ -141,6 +141,7 @@ export function SettingsView({
   workspace,
   keys,
   triggers,
+  connected,
 }: {
   /** Null when the saved config could not be read. */
   initial: AgentConfig | null;
@@ -149,6 +150,8 @@ export function SettingsView({
   keys: ReactNode;
   /** Saved invocation triggers; null when none were saved yet. */
   triggers: string[] | null;
+  /** Apps that are connected (their triggers can fire). */
+  connected: string[];
 }) {
   const asked = useSearchParams().get("tab");
   const tab = TABS.find((t) => t.id === asked) ?? TABS[0];
@@ -214,7 +217,11 @@ export function SettingsView({
                 spentTodayUsd={spentTodayUsd}
               />
             )}
-            <WorkflowPanel visible={tab.id === "workflow"} saved={triggers} />
+            <WorkflowPanel
+              visible={tab.id === "workflow"}
+              saved={triggers}
+              connected={connected}
+            />
           </div>
         </div>
       </div>

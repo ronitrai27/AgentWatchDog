@@ -171,16 +171,42 @@ export type BetterStackIncident = {
   source: { kind: "heartbeat" | "monitor"; id: string } | null;
 };
 
+type IncidentResource = Resource & {
+  relationships?: Record<string, { data?: { id?: string } | null }>;
+};
+
 export async function getIncident(
   s: BetterStackEnv,
   id: string,
   signal?: AbortSignal,
 ): Promise<BetterStackIncident> {
-  const { data } = await call<{
-    data: Resource & {
-      relationships?: Record<string, { data?: { id?: string } | null }>;
-    };
-  }>(s, `/v3/incidents/${encodeURIComponent(id)}`, { signal });
+  const { data } = await call<{ data: IncidentResource }>(
+    s,
+    `/v3/incidents/${encodeURIComponent(id)}`,
+    { signal },
+  );
+  return toIncident(data);
+}
+
+/**
+ * Incidents started on or after `fromDate` (a day, YYYY-MM-DD), newest pages first, at most 3
+ * pages. For polling, on plans whose Better Stack has no outgoing webhooks.
+ */
+export async function listIncidents(
+  s: BetterStackEnv,
+  fromDate: string,
+  signal?: AbortSignal,
+): Promise<BetterStackIncident[]> {
+  const rows = await listAll<IncidentResource>(
+    s,
+    `/v3/incidents?from=${encodeURIComponent(fromDate)}&per_page=50`,
+    3,
+    signal,
+  );
+  return rows.map(toIncident);
+}
+
+function toIncident(data: IncidentResource): BetterStackIncident {
   const a = data.attributes;
   const str = (v: unknown) => (v == null || v === "" ? null : String(v));
   const rel = data.relationships ?? {};

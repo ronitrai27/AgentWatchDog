@@ -15,6 +15,7 @@ const LABEL: Record<string, string> = {
   stopped_infra: "Stopped",
   cancelled: "Cancelled",
   aborted: "Aborted",
+  unknown: "Cause unknown",
   finished: "Finished",
   succeeded: "Finished",
 };

@@ -17,9 +17,9 @@ import type { SentryCheck, SentryConnection } from "@/lib/sentry-connection";
 
 /** What Rox really does with Sentry today. */
 export const SENTRY_CAPABILITIES = [
-  "Wakes on a new issue, an error spike or a regression in the project you choose, for the triggers on in Settings > Workflow.",
-  "Reads the issue's latest event: the exception, the line in your code where it broke, the release and the service.",
-  "One run per issue: a burst of alerts for the same issue never starts a second run.",
+  "Wakes on new issues, spikes and regressions.",
+  "Reads the stack trace and the failing line.",
+  "One run per issue, never duplicates.",
 ];
 
 export function SentryDialog({

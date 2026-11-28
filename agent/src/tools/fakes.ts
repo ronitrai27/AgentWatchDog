@@ -108,6 +108,7 @@ function fakeResult(r: RunRow): RunResult {
   if (r.outcome === "gave_up") return "gave_up";
   if (r.outcome === "nothing_to_fix") return "nothing_to_fix";
   if (r.outcome === "infra") return "stopped_infra";
+  if (r.outcome === "unknown") return "unknown";
   return "finished";
 }
 

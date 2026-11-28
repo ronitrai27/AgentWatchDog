@@ -181,6 +181,7 @@ export type RunResult =
   | "stopped_infra"
   | "cancelled"
   | "aborted"
+  | "unknown"
   | "finished";
 
 /** The same rule in SQL, so filters and counts agree with what each run says. */
@@ -191,6 +192,7 @@ const RESULT_SQL = `CASE
   WHEN outcome = 'nothing_to_fix' THEN 'nothing_to_fix'
   WHEN outcome = 'gave_up' THEN 'gave_up'
   WHEN outcome = 'infra' THEN 'stopped_infra'
+  WHEN outcome = 'unknown' THEN 'unknown'
   ELSE 'finished' END`;
 
 export type RunFilter = {

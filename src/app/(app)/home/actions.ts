@@ -33,12 +33,14 @@ import {
 } from "@/lib/report-connections";
 import {
   checkSentry,
+  getTriggers,
   type SentryCheck,
   saveSentryConnection,
   saveTriggers,
 } from "@/lib/sentry-connection";
 import { getSession } from "@/lib/session";
 import { listRepos } from "@/lib/setup";
+import { TRIGGER_PROVIDERS } from "@/lib/triggers";
 import { recordAudit } from "@/lib/users";
 import { encryptSecret } from "@/lib/vault";
 
@@ -411,6 +413,7 @@ export async function connectSentry(projectId: string): Promise<Result> {
         "Could not save. Another Rox user may have connected this project already.",
     };
   }
+  await turnOnAllTriggers(session.uid, "sentry");
   await audit(session.uid, "connection.sentry", {
     org: check.org,
     project: project.slug,
@@ -432,6 +435,19 @@ export async function disconnectSentry(): Promise<Result> {
   return { ok: true };
 }
 
+/**
+ * Turns on every trigger of one app, keeping the others as they are. Called when the app is
+ * connected, so it wakes Rox without the user having to find Settings > Workflow.
+ */
+async function turnOnAllTriggers(uid: string, providerId: string) {
+  const provider = TRIGGER_PROVIDERS.find((p) => p.id === providerId);
+  if (!provider) return;
+  const current = (await getTriggers(uid).catch(() => null)) ?? [];
+  await saveTriggers(uid, [
+    ...new Set([...current, ...provider.triggers.map((t) => t.id)]),
+  ]).catch(() => {});
+}
+
 // ---------- Better Stack (wakes Rox) ----------
 
 /** Checks the Better Stack token in .env and lists the heartbeats and monitors it can see. */
@@ -444,13 +460,16 @@ export async function checkBetterStackConnection(): Promise<
 }
 
 /**
- * Connects one heartbeat or monitor: its incidents will wake Rox for this user. Also makes sure
- * Better Stack sends incident changes to Rox's webhook (created once, kept in step with .env).
+ * Connects one heartbeat or monitor: its incidents will wake Rox for this user. Tries to register
+ * Rox's webhook in Better Stack; when the plan does not allow outgoing webhooks (the free plan
+ * answers 403), Rox polls the incidents API every minute instead (src/lib/betterstack-poller.ts).
  */
 export async function connectBetterStack(
   kind: "heartbeat" | "monitor",
   id: string,
-): Promise<Result<{ webhookCreated: boolean }>> {
+): Promise<
+  Result<{ delivery: "webhook" | "polling"; webhookError: string | null }>
+> {
   const session = await getSession();
   if (!session) return SIGNED_OUT;
   const check = await checkBetterStack();
@@ -466,21 +485,19 @@ export async function connectBetterStack(
   const secret = process.env.BETTERSTACK_WEBHOOK_SECRET?.trim();
   const url = betterstackWebhookUrl();
   const s = betterstackFromEnv();
-  if (!secret || !url || !s)
-    return {
-      ok: false,
-      error:
-        "Set BETTERSTACK_WEBHOOK_SECRET and BETTERSTACK_WEBHOOK_URL in .env first, so incidents can reach Rox.",
-    };
-  let webhookCreated = false;
-  try {
-    webhookCreated = (await ensureWebhook(s, url, secret)).created;
-  } catch (error) {
-    return {
-      ok: false,
-      error: `Could not register Rox's webhook in Better Stack: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
+  // A webhook is faster; polling works on every plan. Either way the same code decides.
+  let delivery: "webhook" | "polling" = "polling";
+  let webhookError: string | null = null;
+  if (secret && url && s)
+    try {
+      await ensureWebhook(s, url, secret);
+      delivery = "webhook";
+    } catch (error) {
+      webhookError = error instanceof Error ? error.message : String(error);
+    }
+  else
+    webhookError =
+      "BETTERSTACK_WEBHOOK_SECRET or BETTERSTACK_WEBHOOK_URL is not set";
   try {
     await saveBetterStackConnection(session.uid, {
       kind,
@@ -494,14 +511,15 @@ export async function connectBetterStack(
         "Could not save. Another Rox user may have connected this heartbeat or monitor already.",
     };
   }
+  await turnOnAllTriggers(session.uid, "betterstack");
   await audit(session.uid, "connection.betterstack", {
     kind,
     id,
     name: source.name,
-    webhookCreated,
+    delivery,
   });
   revalidatePath("/home/connections");
-  return { ok: true, webhookCreated };
+  return { ok: true, delivery, webhookError };
 }
 
 export async function disconnectBetterStack(): Promise<Result> {

@@ -30,6 +30,8 @@ export type RunReport = {
   prNumber?: number;
   /** Text that tried to steer the agent, already ignored. */
   injections: string[];
+  /** What the security checks found in the change (Gitleaks, Semgrep, OSV, Trivy), fix or not. */
+  security?: string[];
 };
 
 type Sender = (target: ReportTarget, report: RunReport) => Promise<string>;
@@ -42,6 +44,9 @@ const SENDERS: Record<ReportTarget["to"], Sender> = {
       r.failing.length ? `Failing: ${r.failing.join("; ")}` : "",
       r.injections.length
         ? `Warning: the change contains text aimed at AI agents (${r.injections.join(", ")}); it was ignored.`
+        : "",
+      r.security?.length
+        ? `Security findings in this change:\n${r.security.map((s) => `• ${escapeSlackMrkdwn(s)}`).join("\n")}`
         : "",
     ].filter(Boolean);
     const sent = await slack.postFixReport({
@@ -71,17 +76,17 @@ export async function sendReport(
   target: ReportTarget,
   report: RunReport,
   send: Sender = SENDERS[target.to],
+  /** The trace marker that makes it once per run. A start note has its own, so it never blocks the final report. */
+  marker: "report.sent" | "note.sent" = "report.sent",
 ): Promise<boolean> {
-  const done = (await readEvents(report.run)).some(
-    (e) => e.kind === "report.sent",
-  );
+  const done = (await readEvents(report.run)).some((e) => e.kind === marker);
   if (done) return true;
   const t0 = Date.now();
   try {
     const where = await send(target, report);
     await emit(report.run, {
       step: "report",
-      kind: "report.sent",
+      kind: marker,
       title: `Report sent to ${target.to}${target.channelName ? ` #${target.channelName}` : ""}`,
       status: "pass",
       ms: Date.now() - t0,
@@ -111,6 +116,8 @@ export async function sendReport(
 export async function sendRunNote(
   target: ReportTarget,
   note: { run: string; headline: string; lines: string[]; link?: string },
+  /** "note.sent" for a note at the START of a run, so the final report still goes out. */
+  marker: "report.sent" | "note.sent" = "report.sent",
 ): Promise<boolean> {
   return sendReport(
     target,
@@ -167,5 +174,6 @@ export async function sendRunNote(
       });
       return `${sent.channel}/${sent.ts}`;
     },
+    marker,
   );
 }

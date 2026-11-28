@@ -1,7 +1,8 @@
 "use client";
 
-import { CheckIcon } from "lucide-react";
+import { ArrowLeftRightIcon, CheckIcon } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import { useState } from "react";
 import { saveTriggerSelection } from "@/app/(app)/home/actions";
 import { Select } from "@/components/setup/select";
@@ -61,10 +62,13 @@ function ProviderBadge({
 export function WorkflowPanel({
   visible,
   saved,
+  connected,
 }: {
   visible: boolean;
   /** The triggers saved for this user; null when none were saved yet (defaults apply). */
   saved: string[] | null;
+  /** Apps that are connected. The others show a Connect button instead of their triggers. */
+  connected: string[];
 }) {
   const [channel, setChannel] = useState<ReportChannel>("slack");
   const [selected, setSelected] = useState<Record<string, boolean>>(() => {
@@ -166,6 +170,7 @@ export function WorkflowPanel({
               (t) => selected[t.id],
             ).length;
             const allOn = activeCount === provider.triggers.length;
+            const isConnected = connected.includes(provider.id);
 
             return (
               <div
@@ -186,13 +191,26 @@ export function WorkflowPanel({
                       {activeCount}/{provider.triggers.length}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleProvider(provider)}
-                    className="focusable rounded px-2 py-1 text-[12px] font-medium text-ink/70 transition-colors hover:bg-ink/6 hover:text-ink"
-                  >
-                    {allOn ? "Clear all" : "Select all"}
-                  </button>
+                  {isConnected ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleProvider(provider)}
+                      className="focusable rounded px-2 py-1 text-[12px] font-medium text-ink/70 transition-colors hover:bg-ink/6 hover:text-ink"
+                    >
+                      {allOn ? "Clear all" : "Select all"}
+                    </button>
+                  ) : (
+                    <Link
+                      href="/home/connections"
+                      className="focusable inline-flex h-7 items-center gap-1.5 rounded border border-ink/25 bg-white px-2.5 text-[12px] font-medium text-ink hover:bg-paper"
+                    >
+                      <ArrowLeftRightIcon
+                        aria-hidden="true"
+                        className="size-3.5 opacity-75"
+                      />
+                      Connect {provider.name}
+                    </Link>
+                  )}
                 </div>
 
                 <table className="w-full border-collapse text-left">
@@ -207,7 +225,12 @@ export function WorkflowPanel({
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-ink/12">
+                  <tbody
+                    className={`divide-y divide-ink/12 ${
+                      isConnected ? "" : "pointer-events-none opacity-45"
+                    }`}
+                    aria-disabled={!isConnected}
+                  >
                     {provider.triggers.map((trigger) => {
                       const checked = Boolean(selected[trigger.id]);
                       return (

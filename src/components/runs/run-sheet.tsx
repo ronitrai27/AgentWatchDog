@@ -125,6 +125,7 @@ export const OUTCOME: Record<string, string> = {
   nothing_to_fix: "Nothing to fix",
   gave_up: "Gave up",
   infra: "Stopped: infrastructure",
+  unknown: "Diagnosed, cause not known",
 };
 
 /** Who did this step: the agent, the decision model, a check or the sandbox. */
@@ -151,13 +152,36 @@ function actorOf(e: RunEventView): { label: string; icon: ReactNode } {
     };
   if (s.startsWith("hunt"))
     return { label: "Security hunt", icon: <ShieldIcon /> };
-  if (s === "agent2" || s === "agent")
-    return { label: "Agent", icon: <BotIcon /> };
+  // The pipeline's own steps before the fix agent: code, not a model. Named by what they do.
+  if (s === "agent2" || s === "agent") {
+    const k = e.kind;
+    const label = k.endsWith(".gate")
+      ? "Language gate"
+      : k.endsWith(".stack")
+        ? "Stack detector"
+        : k.endsWith(".index")
+          ? "Code indexer"
+          : k.endsWith(".reach") || k.endsWith(".profile")
+            ? "Change analyzer"
+            : k.endsWith(".plan")
+              ? "Check planner"
+              : "Fix agent";
+    return { label, icon: <BotIcon /> };
+  }
+  if (s === "evidence")
+    return { label: "Evidence (decision model)", icon: <ScaleIcon /> };
+  if (s === "diagnose") return { label: "Diagnoser", icon: <SearchIcon /> };
   if (s === "prepare" || s === "install")
     return { label: "Sandbox", icon: <BoxIcon /> };
   if (e.kind === "run.killed" || e.kind.startsWith("kill."))
     return { label: "Kill switch", icon: <OctagonXIcon /> };
-  if (s === "incident") return { label: "Sentry", icon: <ActivityIcon /> };
+  if (s === "incident")
+    return {
+      label: e.title.startsWith("Better Stack")
+        ? "Better Stack intake"
+        : "Sentry intake",
+      icon: <ActivityIcon />,
+    };
   if (s === "reproduce")
     return { label: "Reproducer", icon: <FlaskConicalIcon /> };
   if (s === "run") return { label: "Run", icon: <ActivityIcon /> };
@@ -418,8 +442,8 @@ export function RunSheet({ apps }: { apps: SheetApp[] }) {
 function RunDetail({ id }: { id: string }) {
   const { run, events } = useRunStream(id);
   const [tab, setTab] = useState<"steps" | "live">("steps");
-  // Live events: only what arrives while this sheet is open, never the history loaded on open.
-  const [openedAt] = useState(() => Date.now());
+  // Live events: every saved event of the run (run_events), replayed on open, then new ones as
+  // they arrive. A refresh or a reopen shows the same full stream.
   const live = run ? !run.finishedAt : false;
   const now = useNow(live);
   const list = useRef<HTMLDivElement>(null);
@@ -428,11 +452,11 @@ function RunDetail({ id }: { id: string }) {
   const visible = useMemo(
     () =>
       tab === "live"
-        ? events.filter((e) => Date.parse(e.at) >= openedAt - 1000)
+        ? events
         : events.filter(
             (e) => e.kind !== "model.call" && e.kind !== "tool.call",
           ),
-    [events, tab, openedAt],
+    [events, tab],
   );
 
   // Follow new events, unless the reader scrolled up.
@@ -558,7 +582,12 @@ function RunDetail({ id }: { id: string }) {
                 {OUTCOME[run.outcome] ?? run.outcome}
               </p>
             )}
-            {run.reason && <p className="line-clamp-2">{run.reason}</p>}
+            {run.reason && run.outcome !== "fixed" && (
+              <p>
+                <span className="font-semibold text-ink">Why it stopped:</span>{" "}
+                {run.reason}
+              </p>
+            )}
             {run.prUrl && (
               <a
                 href={run.prUrl}
@@ -614,7 +643,7 @@ function RunDetail({ id }: { id: string }) {
               ? "Waiting for the first step…"
               : live
                 ? "Listening… every agent step, model call and tool call shows here the moment it happens."
-                : "This run is not running, so no live events arrive. Key steps has its full trace."}
+                : "This run saved no events."}
           </p>
         ) : tab === "live" ? (
           <ol className="space-y-1 font-mono text-[11.5px]">

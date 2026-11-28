@@ -5,7 +5,11 @@ import { ChatAnthropic } from "@langchain/anthropic";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOpenAI } from "@langchain/openai";
-import { MODELS } from "../../../src/lib/models";
+import {
+  MODELS,
+  REASONING_EFFORT,
+  supportsReasoning,
+} from "../../../src/lib/models";
 
 export type Provider = "openai" | "anthropic" | "google";
 
@@ -29,17 +33,15 @@ export type ChatModelOptions = {
 /** LangChain's own retry for temporary provider failures. */
 const MAX_RETRIES = 2;
 
-/** Models that accept the reasoning options. Others would reject them, so they are left out. */
-const OPENAI_REASONING = /^(o\d|gpt-5|gpt-6)/i;
-const ANTHROPIC_THINKING = /^claude-.*-5|^claude-(opus|sonnet)-4/i;
-
 export function createChatModel(
   modelId: string,
   apiKey: string,
   options: ChatModelOptions,
 ): BaseChatModel {
   const provider = providerForModel(modelId);
-  const summary = options.reasoningSummary ?? true;
+  // Reasoning is asked for only where the model list says the model returns it (models.ts).
+  const summary =
+    (options.reasoningSummary ?? true) && supportsReasoning(modelId);
   switch (provider) {
     case "openai":
       return new ChatOpenAI({
@@ -49,8 +51,8 @@ export function createChatModel(
         maxRetries: MAX_RETRIES,
         // The Responses API is the one that returns reasoning summaries.
         useResponsesApi: true,
-        ...(summary && OPENAI_REASONING.test(modelId)
-          ? { reasoning: { effort: "medium", summary: "auto" } }
+        ...(summary
+          ? { reasoning: { effort: REASONING_EFFORT, summary: "auto" } }
           : {}),
         ...(options.baseUrl
           ? { configuration: { baseURL: options.baseUrl } }
@@ -62,8 +64,13 @@ export function createChatModel(
         apiKey,
         maxTokens: options.maxOutputTokens,
         maxRetries: MAX_RETRIES,
-        ...(summary && ANTHROPIC_THINKING.test(modelId)
-          ? { thinking: { type: "adaptive", display: "summarized" } }
+        // Claude 5.x takes only adaptive thinking ("enabled" with a budget is refused); its
+        // effort is set with output_config. Checked live 2026-11-28 on Haiku and Sonnet 5.5.
+        ...(summary
+          ? {
+              thinking: { type: "adaptive", display: "summarized" },
+              invocationKwargs: { output_config: { effort: REASONING_EFFORT } },
+            }
           : {}),
         ...(options.baseUrl ? { anthropicApiUrl: options.baseUrl } : {}),
       } as ConstructorParameters<typeof ChatAnthropic>[0]);

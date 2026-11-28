@@ -17,9 +17,9 @@ import type { ReportConnection, SlackCheck } from "@/lib/report-connections";
 
 /** What Rox really does in Slack today. Shown on the card and in the dialog. */
 export const SLACK_CAPABILITIES = [
-  "Posts a report after every pull request it opens: what failed, the root cause, the fix, the checks that passed, and the link.",
-  "Says so when it stops without a fix, and why, so no run ends silently.",
-  "Posts only in the one channel you choose here; the merge stays a human click on GitHub.",
+  "Posts a report after every run.",
+  "Says why when it stops without a fix.",
+  "Posts only in the channel you choose.",
 ];
 
 export function SlackDialog({
