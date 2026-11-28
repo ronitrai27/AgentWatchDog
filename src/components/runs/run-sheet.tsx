@@ -6,6 +6,7 @@ import {
   BotIcon,
   BoxIcon,
   CheckIcon,
+  ChevronDownIcon,
   CircleDashedIcon,
   ClockIcon,
   CoinsIcon,
@@ -28,7 +29,15 @@ import {
   XIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type PointerEvent,
+  type ReactNode,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Brand, type BrandId } from "@/components/setup/brand";
 import type { RunEventView, RunView } from "@/lib/runs";
 
@@ -439,15 +448,73 @@ export function RunSheet({ apps }: { apps: SheetApp[] }) {
   );
 }
 
+const MIN_SUMMARY_PCT = 22;
+const MAX_SUMMARY_PCT = 68;
+const MIN_SUMMARY_PX = 140;
+const MIN_EVENTS_PX = 200;
+
 function RunDetail({ id }: { id: string }) {
   const { run, events } = useRunStream(id);
   const [tab, setTab] = useState<"steps" | "live">("steps");
+  // Percentage of the sheet height taken by the top summary card (null = natural height).
+  const [summaryPct, setSummaryPct] = useState<number | null>(null);
   // Live events: every saved event of the run (run_events), replayed on open, then new ones as
   // they arrive. A refresh or a reopen shows the same full stream.
   const live = run ? !run.finishedAt : false;
   const now = useNow(live);
+  const container = useRef<HTMLDivElement>(null);
+  const summary = useRef<HTMLDivElement>(null);
+  const drag = useRef<{
+    pointerId: number;
+    startY: number;
+    startH: number;
+    totalH: number;
+  } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+
+  const clampSummaryPct = (px: number, totalH: number) => {
+    const minPx = Math.max(MIN_SUMMARY_PX, (totalH * MIN_SUMMARY_PCT) / 100);
+    const maxPx = Math.max(
+      minPx,
+      Math.min(totalH - MIN_EVENTS_PX, (totalH * MAX_SUMMARY_PCT) / 100),
+    );
+    const clamped = Math.min(maxPx, Math.max(minPx, px));
+    return (clamped / totalH) * 100;
+  };
+
+  const startResize = (e: PointerEvent<HTMLDivElement>) => {
+    const totalH = container.current?.getBoundingClientRect().height ?? 0;
+    const startH = summary.current?.getBoundingClientRect().height ?? 0;
+    if (totalH <= 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startH,
+      totalH,
+    };
+  };
+
+  const onResize = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    setSummaryPct(clampSummaryPct(d.startH + (e.clientY - d.startY), d.totalH));
+  };
+
+  const endResize = (e: PointerEvent<HTMLDivElement>) => {
+    if (drag.current?.pointerId === e.pointerId) drag.current = null;
+  };
+
+  const onResizeKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    const totalH = container.current?.getBoundingClientRect().height ?? 0;
+    const currentH = summary.current?.getBoundingClientRect().height ?? 0;
+    if (totalH <= 0) return;
+    const step = totalH * 0.05 * (e.key === "ArrowUp" ? -1 : 1);
+    setSummaryPct(clampSummaryPct(currentH + step, totalH));
+  };
 
   const visible = useMemo(
     () =>
@@ -457,6 +524,10 @@ function RunDetail({ id }: { id: string }) {
             (e) => e.kind !== "model.call" && e.kind !== "tool.call",
           ),
     [events, tab],
+  );
+  const liveGroups = useMemo(
+    () => (tab === "live" ? groupLiveEvents(visible) : []),
+    [visible, tab],
   );
 
   // Follow new events, unless the reader scrolled up.
@@ -480,9 +551,15 @@ function RunDetail({ id }: { id: string }) {
   const status = shownStatus(run);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={container} className="flex min-h-0 flex-1 flex-col">
       {/* Summary card */}
-      <div className="shrink-0 border-b border-ink/15 px-5 py-4">
+      <div
+        ref={summary}
+        style={summaryPct === null ? undefined : { height: `${summaryPct}%` }}
+        className={`shrink-0 overflow-y-auto px-5 py-4 ${
+          summaryPct === null ? "" : "min-h-[140px] max-h-[calc(100%-200px)]"
+        }`}
+      >
         <div className="rounded-xl border border-ink/15 bg-paper/50 p-4">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -603,61 +680,89 @@ function RunDetail({ id }: { id: string }) {
         )}
       </div>
 
-      {/* Timeline */}
-      <div className="flex shrink-0 items-center justify-between px-5 pt-3 pb-2">
-        <p className="text-[11px] font-bold uppercase tracking-wider text-ink/85">
-          Progress
-        </p>
-        <div className="flex rounded-md border border-ink/15 p-0.5 text-[11px]">
-          {(
-            [
-              ["steps", "Key steps"],
-              ["live", "Live events"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setTab(id)}
-              className={`flex items-center gap-1 rounded px-2 py-0.5 ${tab === id ? "bg-ink text-white" : "text-ink/70 hover:text-ink"}`}
-            >
-              {id === "live" && live && (
-                <span className="size-1.5 animate-pulse rounded-full bg-red-500" />
-              )}
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* Minimal height adjuster for the events space */}
       <div
-        ref={list}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-        }}
-        className="min-h-0 flex-1 overflow-y-auto px-5 pb-6"
+        role="slider"
+        aria-orientation="vertical"
+        aria-label="Resize events height"
+        aria-valuemin={100 - MAX_SUMMARY_PCT}
+        aria-valuemax={100 - MIN_SUMMARY_PCT}
+        aria-valuenow={summaryPct === null ? 50 : Math.round(100 - summaryPct)}
+        tabIndex={0}
+        title="Drag up or down to adjust events height (double-click to reset)"
+        onPointerDown={startResize}
+        onPointerMove={onResize}
+        onPointerUp={endResize}
+        onPointerCancel={endResize}
+        onDoubleClick={() => setSummaryPct(null)}
+        onKeyDown={onResizeKey}
+        className="focusable group flex shrink-0 cursor-row-resize select-none items-center justify-center border-y border-ink/15 bg-paper/45 py-1.5 transition-colors hover:bg-ink/8 active:bg-ink/12"
       >
-        {visible.length === 0 ? (
-          <p className="py-6 text-center text-[12px] text-ink/55">
-            {tab === "steps"
-              ? "Waiting for the first step…"
-              : live
-                ? "Listening… every agent step, model call and tool call shows here the moment it happens."
-                : "This run saved no events."}
+        <span className="h-1 w-10 rounded-full bg-ink/30 transition-colors group-hover:bg-ink/55 group-active:bg-ink/75" />
+      </div>
+
+      {/* Timeline */}
+      <div className="flex min-h-[200px] flex-1 flex-col">
+        <div className="flex shrink-0 items-center justify-between px-5 pt-3 pb-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-ink/85">
+            Progress
           </p>
-        ) : tab === "live" ? (
-          <ol className="space-y-1 font-mono text-[11.5px]">
-            {visible.map((e) => (
-              <LiveRow key={e.seq} e={e} />
+          <div className="flex rounded-md border border-ink/15 p-0.5 text-[11px]">
+            {(
+              [
+                ["steps", "Key steps"],
+                ["live", "Live events"],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`flex items-center gap-1 rounded px-2 py-0.5 ${tab === id ? "bg-ink text-white" : "text-ink/70 hover:text-ink"}`}
+              >
+                {id === "live" && live && (
+                  <span className="size-1.5 animate-pulse rounded-full bg-red-500" />
+                )}
+                {label}
+              </button>
             ))}
-          </ol>
-        ) : (
-          <ol className="relative">
-            {visible.map((e, i) => (
-              <EventRow key={e.seq} e={e} last={i === visible.length - 1} />
-            ))}
-          </ol>
-        )}
+          </div>
+        </div>
+        <div
+          ref={list}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          }}
+          className="min-h-0 flex-1 overflow-y-auto px-5 pb-6"
+        >
+          {visible.length === 0 ? (
+            <p className="py-6 text-center text-[12px] text-ink/55">
+              {tab === "steps"
+                ? "Waiting for the first step…"
+                : live
+                  ? "Listening… every agent step, model call and tool call shows here the moment it happens."
+                  : "This run saved no events."}
+            </p>
+          ) : tab === "live" ? (
+            <ol className="space-y-1 font-mono text-[11.5px]">
+              {liveGroups.map((group) =>
+                group.items.length === 1 ? (
+                  <LiveRow key={group.key} e={group.items[0]} />
+                ) : (
+                  <LiveGroup key={group.key} group={group} />
+                ),
+              )}
+            </ol>
+          ) : (
+            <ol className="relative">
+              {visible.map((e, i) => (
+                <EventRow key={e.seq} e={e} last={i === visible.length - 1} />
+              ))}
+            </ol>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -680,27 +785,107 @@ const preciseClock = (iso: string) => {
   return `${d.toLocaleTimeString([], { hour12: false })}.${String(d.getMilliseconds()).padStart(3, "0")}`;
 };
 
+type LiveEventGroup = {
+  key: number;
+  label: string;
+  items: RunEventView[];
+};
+
+/** Groups consecutive live events from the same actor so repeated entries collapse cleanly. */
+function groupLiveEvents(events: RunEventView[]): LiveEventGroup[] {
+  const groups: LiveEventGroup[] = [];
+  for (const e of events) {
+    const label = actorOf(e).label;
+    const prev = groups.at(-1);
+    if (prev && prev.label === label) {
+      prev.items.push(e);
+    } else {
+      groups.push({ key: e.seq, label, items: [e] });
+    }
+  }
+  return groups;
+}
+
+function liveSummary(e: RunEventView): string {
+  const d = e.data ?? {};
+  return e.kind === "model.call"
+    ? `model call ${String(d.model ?? "")} · ${tokens(Number(d.in ?? 0))} in · ${tokens(Number(d.out ?? 0))} out · ${money(Number(d.usd ?? 0))}`
+    : e.title;
+}
+
+function groupStatusDot(items: RunEventView[]): string {
+  const last = items[items.length - 1];
+  if (last?.status === "running") return DOT.running;
+  if (items.some((e) => e.status === "error" || e.status === "fail"))
+    return DOT.fail;
+  if (items.some((e) => e.status === "pass")) return DOT.pass;
+  if (last?.status && DOT[last.status]) return DOT[last.status];
+  return "bg-ink/25";
+}
+
+/** Consecutive live events from the same actor, collapsed by default with a chevron toggle. */
+function LiveGroup({ group }: { group: LiveEventGroup }) {
+  const [open, setOpen] = useState(false);
+  const first = group.items[0];
+  const last = group.items[group.items.length - 1];
+  return (
+    <li className="rounded-md border border-ink/15 bg-paper/45">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        className="focusable flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left hover:bg-paper"
+      >
+        <span className="shrink-0 text-ink/75">{preciseClock(first.at)}</span>
+        <span
+          className={`size-1.5 shrink-0 translate-y-1.5 rounded-full ${groupStatusDot(group.items)}`}
+        />
+        <span className="w-24 shrink-0 truncate font-sans font-semibold text-ink">
+          {group.label}
+        </span>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span className="shrink-0 rounded-full bg-ink/10 px-1.5 py-0.5 font-sans text-[10.5px] leading-none font-semibold text-ink">
+            {group.items.length} events
+          </span>
+          <span className="min-w-0 flex-1 truncate text-ink/85">
+            {liveSummary(last)}
+          </span>
+          <ChevronDownIcon
+            aria-hidden="true"
+            className={`size-3.5 shrink-0 text-ink/75 transition-transform duration-150 ${
+              open ? "rotate-180" : ""
+            }`}
+          />
+        </span>
+      </button>
+      {open && (
+        <ol className="space-y-0.5 border-t border-ink/12 py-1 pl-3">
+          {group.items.map((e) => (
+            <LiveRow key={e.seq} e={e} />
+          ))}
+        </ol>
+      )}
+    </li>
+  );
+}
+
 /** One live event: when, which agent, what it did. */
 function LiveRow({ e }: { e: RunEventView }) {
   const actor = actorOf(e);
-  const d = e.data ?? {};
-  const what =
-    e.kind === "model.call"
-      ? `model call ${String(d.model ?? "")} · ${tokens(Number(d.in ?? 0))} in · ${tokens(Number(d.out ?? 0))} out · ${money(Number(d.usd ?? 0))}`
-      : e.title;
+  const what = liveSummary(e);
   return (
     <li className="flex gap-2 rounded-md px-1.5 py-1 hover:bg-paper">
-      <span className="shrink-0 text-ink/45">{preciseClock(e.at)}</span>
+      <span className="shrink-0 text-ink/75">{preciseClock(e.at)}</span>
       <span
-        className={`size-1.5 shrink-0 translate-y-1.5 rounded-full ${e.status ? (DOT[e.status] ?? "bg-ink/40") : "bg-ink/25"}`}
+        className={`size-1.5 shrink-0 translate-y-1.5 rounded-full ${e.status ? (DOT[e.status] ?? "bg-ink/40") : "bg-ink/35"}`}
       />
       <span className="w-24 shrink-0 truncate font-sans font-semibold text-ink">
         {actor.label}
       </span>
-      <span className="min-w-0 flex-1 break-words text-ink/80">
-        <span className="text-ink/45">{e.kind} </span>
+      <span className="min-w-0 flex-1 break-words text-ink">
+        <span className="text-ink/70">{e.kind} </span>
         {what.slice(0, 300)}
-        {e.ms ? <span className="text-ink/45"> · {duration(e.ms)}</span> : null}
+        {e.ms ? <span className="text-ink/70"> · {duration(e.ms)}</span> : null}
       </span>
     </li>
   );
@@ -723,12 +908,12 @@ function EventRow({ e, last }: { e: RunEventView; last: boolean }) {
     <li className="relative flex gap-3 pb-3">
       {!last && (
         <span
-          className="absolute top-4 bottom-0 left-[9px] w-px bg-ink/12"
+          className="absolute top-4 bottom-0 left-[9px] w-px bg-ink/15"
           aria-hidden="true"
         />
       )}
       <span
-        className={`relative z-10 mt-0.5 grid size-[19px] shrink-0 place-items-center rounded-full border border-ink/15 bg-white text-ink/70 [&_svg]:size-2.5 ${compact ? "scale-90 opacity-70" : ""}`}
+        className={`relative z-10 mt-0.5 grid size-[19px] shrink-0 place-items-center rounded-full border border-ink/20 bg-white text-ink/80 [&_svg]:size-2.5 ${compact ? "scale-90 opacity-85" : ""}`}
       >
         {e.status ? (
           <span
@@ -745,10 +930,10 @@ function EventRow({ e, last }: { e: RunEventView; last: boolean }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-2">
           <p
-            className={`min-w-0 text-[12px] ${compact ? "text-ink/60" : "text-ink"}`}
+            className={`min-w-0 text-[12px] ${compact ? "text-ink/80" : "text-ink"}`}
           >
             <span
-              className={`mr-1.5 font-semibold ${compact ? "text-ink/70" : "text-ink"}`}
+              className={`mr-1.5 font-semibold ${compact ? "text-ink/85" : "text-ink"}`}
             >
               {e.kind === "model.call"
                 ? "Model"
@@ -762,14 +947,14 @@ function EventRow({ e, last }: { e: RunEventView; last: boolean }) {
                 : e.title.slice(0, compact ? 90 : 200)}
             </span>
           </p>
-          <span className="shrink-0 text-[10.5px] tabular-nums text-ink/45">
+          <span className="shrink-0 text-[10.5px] tabular-nums text-ink/70">
             {e.ms ? `${duration(e.ms)} · ` : ""}
             {clock(e.at)}
           </span>
         </div>
         {detail && (
           <p
-            className={`mt-0.5 line-clamp-2 text-[11.5px] ${compact ? "text-ink/50" : "text-ink/60"}`}
+            className={`mt-0.5 line-clamp-2 text-[11.5px] ${compact ? "text-ink/75" : "text-ink/80"}`}
           >
             {detail}
           </p>

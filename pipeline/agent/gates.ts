@@ -78,7 +78,15 @@ export async function typecheck(ws: Workspace): Promise<string | null> {
   if (r.code === null || r.code === 124)
     throw new InfraError(`the type checker did not finish (exit ${r.code})`);
   if (r.code === 0) return null;
-  return formatTypeErrors(r.stdout);
+  const ls = await ws.exec(["git", "-C", ws.root, "ls-files"]);
+  const repoFiles =
+    ls.code === 0
+      ? ls.stdout
+          .split(/\r?\n/)
+          .map((f) => f.trim())
+          .filter(Boolean)
+      : [];
+  return formatTypeErrors(r.stdout, repoFiles);
 }
 
 /** The cap on the type checker's text an agent reads. Every file is always named, even past it. */
@@ -86,14 +94,53 @@ const TYPE_ERRORS_CHARS = 8000;
 const TS_LINE = /^(.+?)\((\d+),(\d+)\): error (TS\d+): (.*)$/;
 
 /**
- * The type checker's output, grouped by file, every file named. `npm run typecheck` prints a
- * "== <package>" line before each package, and tsc prints paths relative to that package, so the
- * package is put in front to give a path from the repository root. The same error printed twice
- * (a package and the root project both check it) is kept once.
+ * Resolves paths printed by `tsc` (often relative to a subpackage, such as `src/modules/...`) to
+ * full paths from the repository root (`apps/api/src/modules/...`) using `git ls-files`.
  */
-export function formatTypeErrors(output: string): string {
+function repoPathLookup(repoFiles: readonly string[]) {
+  const exact = new Set(repoFiles);
+  const bySuffix = new Map<string, string[]>();
+  for (const f of repoFiles) {
+    for (let i = f.indexOf("/"); i !== -1; i = f.indexOf("/", i + 1)) {
+      const sub = f.slice(i + 1);
+      const list = bySuffix.get(sub);
+      if (list) list.push(f);
+      else bySuffix.set(sub, [f]);
+    }
+  }
+  return (raw: string, pkg: string): string => {
+    const clean = raw.replaceAll("\\", "/").replace(/^\.\//, "");
+    const tail = clean.replace(/^(?:\.\.\/)+/, "");
+    if (pkg !== "." && exact.has(`${pkg}/${clean}`)) return `${pkg}/${clean}`;
+    if (exact.has(clean)) return clean;
+    if (exact.has(tail)) return tail;
+    const matches = bySuffix.get(tail) ?? bySuffix.get(clean);
+    if (matches?.length === 1) return matches[0] as string;
+    if (matches && matches.length > 1) {
+      if (pkg !== ".") {
+        const inPkg = matches.find((m) => m.startsWith(`${pkg}/`));
+        if (inPkg) return inPkg;
+      }
+      return matches[0] as string;
+    }
+    return pkg === "." || clean.startsWith(`${pkg}/`)
+      ? clean
+      : `${pkg}/${clean}`;
+  };
+}
+
+/**
+ * The type checker's output, grouped by file, every file named with its path from the repository
+ * root (looked up in `git ls-files` instead of trusting output order). The same error printed
+ * twice (a package and the root project both check it) is kept once.
+ */
+export function formatTypeErrors(
+  output: string,
+  repoFiles: readonly string[] = [],
+): string {
   const byFile = new Map<string, string[]>();
   const seen = new Set<string>();
+  const resolvePath = repoPathLookup(repoFiles);
   let pkg = ".";
   for (const raw of output.split("\n")) {
     const line = raw.trim();
@@ -105,10 +152,10 @@ export function formatTypeErrors(output: string): string {
     const m = TS_LINE.exec(line);
     if (!m) continue;
     const [, file, row, col, code, message] = m as unknown as string[];
-    if (seen.has(line)) continue;
-    seen.add(line);
-    const full =
-      pkg === "." || file.startsWith(`${pkg}/`) ? file : `${pkg}/${file}`;
+    const full = resolvePath(file, pkg);
+    const key = `${full}:${row}:${col}:${code}:${message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     const list = byFile.get(full) ?? [];
     list.push(`  ${row}:${col} ${code} ${message}`);
     byFile.set(full, list);

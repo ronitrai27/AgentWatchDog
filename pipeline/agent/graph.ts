@@ -410,22 +410,57 @@ const patchText = (patch: string) => {
   return `${patch.slice(0, PATCH_CHARS)}\n... (cut; it changed ${files.length} files: ${files.join(", ")})`;
 };
 
-/** How the type errors changed from before an attempt to after it. */
-function compareTypeErrors(before: string | null, after: string | null) {
+/** Files the PR changed, taken from `state.change`. */
+export const changedFilesOf = (change: string): string[] =>
+  change ? [...new Set(inspectPatch(change).files)] : [];
+
+const prFilesNote = (change: string): string => {
+  const files = changedFilesOf(change);
+  if (!files.length) return "";
+  return `\n\nFiles changed in this PR (errors in these files are part of this job, never pre-existing):\n${files.map((f) => `- ${f}`).join("\n")}`;
+};
+
+/**
+ * How the type errors changed from before an attempt to after it. A new error in a file the patch
+ * did not touch was hidden behind syntax errors, not caused by the attempt, so only new or extra
+ * errors in edited files count against it.
+ */
+export function compareTypeErrors(
+  before: string | null,
+  after: string | null,
+  changedFiles: readonly string[] = [],
+) {
   const b = typeErrorCounts(before);
   const a = typeErrorCounts(after);
+  const edited = new Set(
+    changedFiles.map((f) => f.replaceAll("\\", "/").replace(/^\.\//, "")),
+  );
   const sum = (m: Map<string, number>) =>
     [...m.values()].reduce((n, x) => n + x, 0);
-  const added = [...a].filter(([f, n]) => n > (b.get(f) ?? 0)).map(([f]) => f);
+  const added = [...a]
+    .filter(([f, n]) => edited.has(f) && n > (b.get(f) ?? 0))
+    .map(([f]) => f);
+  const revealed = [...a]
+    .filter(([f, n]) => !edited.has(f) && n > (b.get(f) ?? 0))
+    .map(([f]) => f);
+  const revealedErrors = revealed.reduce(
+    (n, f) => n + (a.get(f) ?? 0) - (b.get(f) ?? 0),
+    0,
+  );
   const cleared = [...b.keys()].filter((f) => !a.has(f));
   return {
     before: sum(b),
     after: sum(a),
     added,
+    revealed,
     cleared,
     measurable: b.size > 0 && a.size > 0,
-    // Fewer errors, and no file has more than before: keep it and go on from there.
-    progress: b.size > 0 && a.size > 0 && sum(a) < sum(b) && added.length === 0,
+    // Fewer known errors, and no edited file has more than before: keep it and go on from there.
+    progress:
+      b.size > 0 &&
+      a.size > 0 &&
+      sum(a) - revealedErrors < sum(b) &&
+      added.length === 0,
   };
 }
 
@@ -1123,16 +1158,18 @@ const investigate: Node = async (state, rt) => {
   await startFrom(ws, state);
   const contract = state.contract as Contract;
   // A failed attempt usually means a wrong cause, so the Investigator hears about it first.
-  const tried = state.attempts.map(
-    (a) =>
-      `Attempt ${a.n} assumed "${a.cause}" and changed:\n${changedLines(a.patch)}\nIt failed: ${a.by}: ${a.failed?.slice(0, 500)}`,
-  );
+  const tried = state.attempts
+    .filter((a) => a.n !== state.progress?.n)
+    .map(
+      (a) =>
+        `Attempt ${a.n} assumed "${a.cause}" and changed:\n${changedLines(a.patch)}\nIt failed: ${a.by}: ${a.failed?.slice(0, 500)}`,
+    );
   const history = [...state.doubts.slice(-1), ...tried].join("\n\n");
   const doubts = history
     ? `\n\nEarlier answers that were wrong. Do not repeat them, look elsewhere:\n${history}`
     : "";
   const change = state.change
-    ? `\n\nWhat this change touched (the cause is often here):\n${state.change.slice(0, 6000)}`
+    ? `${prFilesNote(state.change)}\n\nWhat this change touched (the cause is often here):\n${state.change.slice(0, 6000)}`
     : "";
   // Sentry: the test above reproduces this production error; the stack trace says where to look.
   const sentry = state.incident
@@ -1228,11 +1265,15 @@ const refuse = async (
   failed: string,
 ): Promise<Command<unknown, Partial<State>, Nodes>> => {
   const attempts = [{ ...last, by, failed }];
-  // Type errors before and after this attempt. Fewer, and none new: the attempt is kept and the
-  // next one goes on from it, whatever a model would say.
+  // Type errors before and after this attempt. Fewer known errors, and none added in edited files:
+  // the attempt is kept and the next step goes on from it, whatever a model would say.
   const typeFailure = /TypeScript|type check/i.test(by);
   const cmp = typeFailure
-    ? compareTypeErrors(typeErrorsNow(state), failed)
+    ? compareTypeErrors(
+        typeErrorsNow(state),
+        failed,
+        inspectPatch(last.patch).files,
+      )
     : null;
   const progress = cmp?.progress
     ? { n: last.n, patch: last.patch, errors: failed }
@@ -1241,30 +1282,34 @@ const refuse = async (
     await emit(ctx.run, {
       step: "route",
       kind: "type_errors.compared",
-      title: `Type errors ${cmp.before} → ${cmp.after}${cmp.cleared.length ? `, cleared ${cmp.cleared.join(", ")}` : ""}${cmp.added.length ? `, new or more in ${cmp.added.join(", ")}` : ""}: ${cmp.progress ? `attempt ${last.n} is kept` : "not kept"}`,
+      title: `Type errors ${cmp.before} → ${cmp.after}${cmp.cleared.length ? `, cleared ${cmp.cleared.join(", ")}` : ""}${cmp.revealed.length ? `, revealed in ${cmp.revealed.join(", ")}` : ""}${cmp.added.length ? `, new or more in ${cmp.added.join(", ")}` : ""}: ${cmp.progress ? `attempt ${last.n} is kept` : "not kept"}`,
       status: cmp.progress ? "pass" : "fail",
     });
   if (last.n >= MAX_ATTEMPTS)
     return new Command({
       update: {
         attempts,
+        progress,
         outcome: "gave_up",
         reason: `${MAX_ATTEMPTS} attempts failed; the last was refused by ${by}: ${failed}`,
       },
       goto: "report",
     });
   if (cmp?.progress) {
+    const goto = syntaxOnly(failed) ? "fix" : "investigate";
+    const next =
+      goto === "fix" ? "keep_fix_and_continue" : "keep_fix_and_investigate";
     await emit(ctx.run, {
       step: "route",
       kind: "decision",
-      title: `After attempt ${last.n} (refused by ${by}): keep_fix_and_continue (${cmp.after} type errors left)`,
-      data: { next: "keep_fix_and_continue", ...cmp },
+      title: `After attempt ${last.n} (refused by ${by}): ${next} (${cmp.after} type errors left)`,
+      data: { next, goto, ...cmp },
     });
-    return new Command({ update: { attempts, progress }, goto: "fix" });
+    return new Command({ update: { attempts, progress }, goto });
   }
   const f = state.findings;
   const compared = cmp?.measurable
-    ? `\n\nType errors before this attempt: ${cmp.before}; after it: ${cmp.after}.${cmp.cleared.length ? ` Files it cleared: ${cmp.cleared.join(", ")}.` : ""}${cmp.added.length ? ` Files with new or more errors: ${cmp.added.join(", ")}.` : ""}`
+    ? `\n\nType errors before this attempt: ${cmp.before}; after it: ${cmp.after}.${cmp.cleared.length ? ` Files it cleared: ${cmp.cleared.join(", ")}.` : ""}${cmp.revealed.length ? ` Files with newly revealed errors (untouched): ${cmp.revealed.join(", ")}.` : ""}${cmp.added.length ? ` Files with new or more errors: ${cmp.added.join(", ")}.` : ""}`
     : "";
   let d: Decision | null = null;
   try {
@@ -1324,7 +1369,7 @@ const fix: Node = async (state, rt) => {
     )
     .join("\n\n");
   const kept = state.progress
-    ? `\n\nThe working copy ALREADY HAS the edits of attempt ${state.progress.n}, kept because they removed type errors and added none (files: ${inspectPatch(state.progress.patch).files.join(", ")}). Do not redo or undo them. These errors remain, fix them:\n${state.progress.errors}`
+    ? `\n\nThe working copy ALREADY HAS the edits of attempt ${state.progress.n}, kept because they removed type errors and added none in the files they touched (files: ${inspectPatch(state.progress.patch).files.join(", ")}). Do not redo or undo them. These errors remain, fix them:\n${state.progress.errors}`
     : "";
   const lessons = history
     ? `\n\nEarlier attempts:\n${history}${state.progress ? "" : "\n\nThe working copy is back to the code as given: no earlier attempt's edits are in it. Make every edit the fix needs in this attempt, including the ones an earlier attempt got right."}`
@@ -1340,7 +1385,7 @@ Cause (from the Investigator): ${f.cause}
 Proven lines:
 ${f.evidence.map((e) => `- ${e.path}: ${e.quote}`).join("\n")}
 Suggested change: ${f.plan}${state.incident ? `\nThe failing test reproduces a production error from Sentry: ${state.incident.exception ?? state.incident.title}` : ""}
-Workspaces: ${state.workspaces.join(", ")}${lessons}${kept}`,
+Workspaces: ${state.workspaces.join(", ")}${prFilesNote(state.change)}${lessons}${kept}`,
         },
       ],
     },

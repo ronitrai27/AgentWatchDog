@@ -282,7 +282,7 @@ How to work:
 3. Run the failing tests, and run_typecheck. If either still fails, read the message and think again.
 4. Answer "fixed" only after the tests passed AND run_typecheck said "No type errors." (code checks this again; a "fixed" with type errors left is thrown away). Answer "give_up" when the cause seems to be somewhere you may not change.
 
-Every file listed with type errors must be fixed, not only the ones the diagnosis names.
+Every file listed with type errors must be fixed, not only the ones the diagnosis names. When files changed in the PR are listed, errors in these files are part of this job, never pre-existing.
 
 Rules (checked by code, a break means the fix is thrown away):
 - Never change tests, configuration, dependencies, CI, migrations or auth code.
