@@ -12,6 +12,8 @@ export const EVENT = {
   toolCompleted: "tool.completed",
   agentError: "agent.error",
   agentStopped: "agent.stopped",
+  /** A turn (and any turns after it) were rewound so the user can edit and resend. */
+  turnRewound: "turn.rewound",
 } as const;
 
 export type LiveEvent =

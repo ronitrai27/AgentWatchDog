@@ -206,7 +206,14 @@ export async function runTurn(
       );
     const stream = await graph.stream(
       // The model's memory is saved too, so a pasted key must not reach it.
-      { messages: [new HumanMessage(redactText(run.text))] },
+      {
+        messages: [
+          new HumanMessage({
+            content: redactText(run.text),
+            id: `user-${turnId}`,
+          }),
+        ],
+      },
       {
         streamMode: ["messages", "updates", "tools", "custom"],
         context: { turn },

@@ -7,7 +7,6 @@ import {
   BoxIcon,
   CheckIcon,
   ChevronDownIcon,
-  CircleDashedIcon,
   ClockIcon,
   CoinsIcon,
   CopyIcon,
@@ -356,10 +355,13 @@ function useNow(live: boolean) {
 
 // ---------- the sheet ----------
 
+type HeaderBadge = { label: string; cls: string; live: boolean };
+
 export function RunSheet({ apps }: { apps: SheetApp[] }) {
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const { active, recent } = useOverview();
+  const [badge, setBadge] = useState<HeaderBadge | null>(null);
+  const { active } = useOverview();
   useEffect(() => {
     const show = (e: Event) => {
       setPicked((e as CustomEvent<string>).detail);
@@ -370,6 +372,9 @@ export function RunSheet({ apps }: { apps: SheetApp[] }) {
   }, []);
   const shown = picked ?? active?.id ?? null;
   const running = Boolean(active);
+  useEffect(() => {
+    if (!open || !shown) setBadge(null);
+  }, [open, shown]);
 
   return (
     <>
@@ -410,38 +415,50 @@ export function RunSheet({ apps }: { apps: SheetApp[] }) {
           open ? "translate-x-0" : "translate-x-full"
         }`}
       >
-        <div className="flex h-14 shrink-0 items-center justify-between border-b border-ink/15 px-5">
-          <div className="flex items-center gap-2">
+        <div className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-ink/15 px-5">
+          <div className="flex min-w-0 items-center gap-2">
             {picked && (
               <button
                 type="button"
                 onClick={() => setPicked(null)}
                 aria-label="Back"
-                className="focusable grid size-7 place-items-center rounded-md text-ink/70 hover:bg-ink/8"
+                className="focusable grid size-7 shrink-0 place-items-center rounded-md text-ink/70 hover:bg-ink/8"
               >
                 <ArrowLeftIcon className="size-4" />
               </button>
             )}
-            <h2 className="font-rox text-[15px] font-semibold text-ink">
+            <h2 className="truncate font-rox text-[15px] font-semibold text-ink">
               {shown ? "Pipeline run" : "Pipeline"}
             </h2>
           </div>
-          {active && open && <KillSwitch runId={active.id} />}
-          <button
-            type="button"
-            onClick={() => setOpen(false)}
-            aria-label="Close"
-            className="focusable grid size-7 place-items-center rounded-md text-ink/60 hover:bg-ink/8 hover:text-ink"
-          >
-            <XIcon className="size-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            {active && open && <KillSwitch runId={active.id} size="sm" />}
+            {shown && badge && (
+              <span
+                className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badge.cls}`}
+              >
+                {badge.live && (
+                  <span className="mr-1 inline-block size-1.5 animate-pulse rounded-full bg-current align-middle" />
+                )}
+                {badge.label}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close"
+              className="focusable grid size-7 place-items-center rounded-md text-ink/60 hover:bg-ink/8 hover:text-ink"
+            >
+              <XIcon className="size-4" />
+            </button>
+          </div>
         </div>
 
         {open &&
           (shown ? (
-            <RunDetail id={shown} />
+            <RunDetail id={shown} onStatus={setBadge} />
           ) : (
-            <Empty apps={apps} recent={recent} onPick={setPicked} />
+            <Empty apps={apps} onClose={() => setOpen(false)} />
           ))}
       </aside>
     </>
@@ -453,7 +470,13 @@ const MAX_SUMMARY_PCT = 68;
 const MIN_SUMMARY_PX = 140;
 const MIN_EVENTS_PX = 200;
 
-function RunDetail({ id }: { id: string }) {
+function RunDetail({
+  id,
+  onStatus,
+}: {
+  id: string;
+  onStatus: (badge: HeaderBadge | null) => void;
+}) {
   const { run, events } = useRunStream(id);
   const [tab, setTab] = useState<"steps" | "live">("steps");
   // Percentage of the sheet height taken by the top summary card (null = natural height).
@@ -461,6 +484,14 @@ function RunDetail({ id }: { id: string }) {
   // Live events: every saved event of the run (run_events), replayed on open, then new ones as
   // they arrive. A refresh or a reopen shows the same full stream.
   const live = run ? !run.finishedAt : false;
+  useEffect(() => {
+    if (!run) {
+      onStatus(null);
+      return;
+    }
+    const s = shownStatus(run);
+    onStatus({ label: s.label, cls: s.cls, live: !run.finishedAt });
+  }, [run, onStatus]);
   const now = useNow(live);
   const container = useRef<HTMLDivElement>(null);
   const summary = useRef<HTMLDivElement>(null);
@@ -548,7 +579,6 @@ function RunDetail({ id }: { id: string }) {
   const lastStep = [...events]
     .reverse()
     .find((e) => e.kind !== "model.call" && e.kind !== "tool.call");
-  const status = shownStatus(run);
 
   return (
     <div ref={container} className="flex min-h-0 flex-1 flex-col">
@@ -561,28 +591,18 @@ function RunDetail({ id }: { id: string }) {
         }`}
       >
         <div className="rounded-xl border border-ink/15 bg-paper/50 p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p
-                className="truncate text-[14px] font-semibold text-ink"
-                title={run.title ?? undefined}
-              >
-                {run.title ?? run.repo ?? "Pipeline run"}
-              </p>
-              {run.pr && (
-                <p className="mt-0.5 truncate text-[12px] font-medium text-ink/75">
-                  PR #{run.pr}
-                </p>
-              )}
-            </div>
-            <span
-              className={`shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${status.cls}`}
+          <div className="min-w-0">
+            <p
+              className="truncate text-[14px] font-semibold text-ink"
+              title={run.title ?? undefined}
             >
-              {live && (
-                <span className="mr-1 inline-block size-1.5 animate-pulse rounded-full bg-current align-middle" />
-              )}
-              {status.label}
-            </span>
+              {run.title ?? run.repo ?? "Pipeline run"}
+            </p>
+            {run.pr && (
+              <p className="mt-0.5 truncate text-[12px] font-medium text-ink/75">
+                PR #{run.pr}
+              </p>
+            )}
           </div>
 
           <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-[12px]">
@@ -1017,15 +1037,7 @@ function Stat({
 
 // ---------- nothing running ----------
 
-function Empty({
-  apps,
-  recent,
-  onPick,
-}: {
-  apps: SheetApp[];
-  recent: RunView[];
-  onPick: (id: string) => void;
-}) {
+function Empty({ apps, onClose }: { apps: SheetApp[]; onClose: () => void }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
       <div className="flex flex-col items-center text-center">
@@ -1085,48 +1097,16 @@ function Empty({
         </Link>
       </section>
 
-      {recent.length > 0 && (
-        <section className="mt-6">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-ink/85">
-            Recent runs
-          </p>
-          <ul className="mt-2 space-y-1.5">
-            {recent.map((r) => (
-              <li key={r.id}>
-                <button
-                  type="button"
-                  onClick={() => onPick(r.id)}
-                  className="focusable flex w-full items-center gap-3 rounded-lg border border-ink/12 px-3 py-2 text-left hover:bg-paper"
-                >
-                  <CircleDashedIcon className="size-3.5 shrink-0 text-ink/45" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[12.5px] font-medium text-ink">
-                      {r.title ?? r.repo ?? r.id.slice(0, 8)}
-                    </p>
-                    <p className="truncate text-[11px] text-ink/55">
-                      {invoked(r)} ·{" "}
-                      {new Date(r.startedAt).toLocaleString([], {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </p>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold ${STATUS[r.status].cls}`}
-                  >
-                    {STATUS[r.status].label}
-                  </span>
-                  <span className="w-12 shrink-0 text-right text-[11px] tabular-nums text-ink/55">
-                    {money(r.costUsd)}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <section className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-ink/15 bg-paper/40 px-4 py-3">
+        <p className="text-[13px] font-medium text-ink">View recent runs</p>
+        <Link
+          href="/home/runs"
+          onClick={onClose}
+          className="btn btn-secondary inline-flex shrink-0"
+        >
+          View runs
+        </Link>
+      </section>
     </div>
   );
 }

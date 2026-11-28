@@ -1,6 +1,11 @@
 // Rox, in this process: one compiled graph, the turns that are running, and the live feed the
 // browser follows. The Next.js routes call these functions directly; there is no second server.
 import { EventEmitter, on } from "node:events";
+import {
+  type BaseMessage,
+  HumanMessage,
+  RemoveMessage,
+} from "@langchain/core/messages";
 import type { BaseCheckpointSaver } from "@langchain/langgraph";
 import { PostgresSaver } from "@langchain/langgraph-checkpoint-postgres";
 import pg from "pg";
@@ -22,7 +27,12 @@ import {
 import { runTurn } from "./graph/run";
 import { createDockerClient, type DockerClient } from "./integrations/docker";
 import { type GithubClient, githubFromEnv } from "./integrations/github";
-import { createStore, NotFoundError, type Store } from "./store/sessions";
+import {
+  createStore,
+  NotFoundError,
+  type Store,
+  type StoredEvent,
+} from "./store/sessions";
 
 export { NotFoundError };
 
@@ -202,6 +212,109 @@ export function createRox(deps: RoxDeps) {
       const controller = running.get(sessionId);
       controller?.abort();
       return controller !== undefined;
+    },
+
+    /**
+     * Rewinds the conversation to just before `turnId`: drops `turnId` (and any turns after it)
+     * from LangGraph memory and appends a `turn.rewound` event so the UI removes them while the
+     * audit log and token spend stay intact. Returns the prompt text of `turnId` for editing.
+     */
+    async rewind(userId: string, sessionId: string, turnId: string) {
+      if (!(await store.getSession(userId, sessionId)))
+        throw new NotFoundError();
+      if (running.has(sessionId)) throw new BusyError();
+      const lock = new AbortController();
+      running.set(sessionId, lock);
+      try {
+        const all: StoredEvent[] = [];
+        for (let afterSeq = 0; ; ) {
+          const page = await store.listEvents(userId, sessionId, {
+            afterSeq,
+            limit: 1000,
+          });
+          all.push(...page);
+          if (page.length < 1000) break;
+          afterSeq = page[page.length - 1].seq;
+        }
+        const visible: {
+          turnId: string;
+          text: string;
+          reachedGraph: boolean;
+        }[] = [];
+        for (const e of all) {
+          if (e.type === EVENT.turnRewound) {
+            const drop = String(e.data.turnId ?? "");
+            const idx = visible.findIndex((t) => t.turnId === drop);
+            if (idx >= 0) visible.splice(idx);
+            continue;
+          }
+          if (e.type === EVENT.userMessage && e.turnId) {
+            visible.push({
+              turnId: e.turnId,
+              text: String(e.data.text ?? ""),
+              reachedGraph: false,
+            });
+            continue;
+          }
+          if (
+            e.type === EVENT.toolCompleted &&
+            e.data.name === "guard_input" &&
+            e.data.ok === true &&
+            e.turnId
+          ) {
+            const t = visible.find((v) => v.turnId === e.turnId);
+            if (t) t.reachedGraph = true;
+          }
+        }
+        const targetIndex = visible.findIndex((t) => t.turnId === turnId);
+        if (targetIndex < 0) throw new NotFoundError("turn");
+        const target = visible[targetIndex];
+        const dropped = visible.slice(targetIndex);
+
+        const thread = { configurable: { thread_id: sessionId } };
+        const snapshot = await graph.getState(thread);
+        const messages =
+          (snapshot?.values as { messages?: BaseMessage[] } | undefined)
+            ?.messages ?? [];
+        const dropIds = new Set(dropped.map((t) => `user-${t.turnId}`));
+        let cutAt = messages.findIndex(
+          (m) =>
+            HumanMessage.isInstance(m) &&
+            typeof m.id === "string" &&
+            dropIds.has(m.id),
+        );
+        // Older turns created before tagged message IDs: match by HumanMessage order.
+        if (cutAt === -1 && dropped.some((t) => t.reachedGraph)) {
+          const keepHumans = visible
+            .slice(0, targetIndex)
+            .filter((t) => t.reachedGraph).length;
+          let seen = 0;
+          cutAt = messages.findIndex((m) => {
+            if (!HumanMessage.isInstance(m)) return false;
+            return seen++ === keepHumans;
+          });
+        }
+        if (cutAt >= 0) {
+          const toRemove = messages
+            .slice(cutAt)
+            .map((m) => m.id)
+            .filter(
+              (id): id is string => typeof id === "string" && id.length > 0,
+            )
+            .map((id) => new RemoveMessage({ id }));
+          if (toRemove.length > 0)
+            await graph.updateState(thread, { messages: toRemove });
+        }
+
+        const event = await store.appendEvent(userId, sessionId, {
+          type: EVENT.turnRewound,
+          data: { turnId },
+        });
+        feed.emit(sessionId, { kind: "event", event });
+        return { turnId, text: target.text, event };
+      } finally {
+        running.delete(sessionId);
+      }
     },
 
     /** Everything in the chat after `after`, then new events as they happen. */

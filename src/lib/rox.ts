@@ -5,7 +5,7 @@ import { createRoxFromEnv, type Rox } from "@agent/rox";
 const shared = globalThis as { rox?: Rox };
 
 export function rox(): Rox {
-  shared.rox ??= createRoxFromEnv();
+  if (typeof shared.rox?.rewind !== "function") shared.rox = createRoxFromEnv();
   return shared.rox;
 }
 

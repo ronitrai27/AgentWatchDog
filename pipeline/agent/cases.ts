@@ -37,4 +37,14 @@ export const CASES: Case[] = [
     put: "WHERE s.token_hash = ? AND s.expires_at <> ?`",
     test: "identity > ignores an expired session",
   },
+  {
+    // Hard: the symptom (sign-in answers 401 in identity and admin tests) is three files away from
+    // the cause, a swapped destructuring in the password check.
+    id: "password-swap",
+    ws: "apps/api",
+    file: "apps/api/src/platform/security/password.ts",
+    find: 'const [salt = "", key = ""] = stored.split(".");',
+    put: 'const [key = "", salt = ""] = stored.split(".");',
+    test: "identity > signs in, reports the current user and signs out",
+  },
 ];

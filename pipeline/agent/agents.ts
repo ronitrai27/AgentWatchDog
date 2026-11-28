@@ -94,7 +94,15 @@ const ledger = (maxTokens: number) =>
       const { spend, step } = request.runtime.context;
       spend.check();
       const t0 = Date.now();
-      const reply = await handler({ ...request, model: spend.llm(maxTokens) });
+      // createAgent forces tool_choice "any" when there is a structured answer; Claude refuses a
+      // forced tool choice while thinking is on, so it gets "auto". A missing answer is handled by
+      // the graph (one follow-up ask, then the work on disk is checked by code).
+      const claude = spend.modelId.startsWith("claude");
+      const reply = await handler({
+        ...request,
+        model: spend.llm(maxTokens),
+        ...(claude ? { toolChoice: "auto" as const } : {}),
+      });
       // The final, structured answer arrives as { structuredResponse, messages }: the real reply
       // is the one with usage, LangChain adds a closing message of its own after it.
       const replies: BaseMessage[] = AIMessage.isInstance(reply)
@@ -220,15 +228,15 @@ export const reproducer = createAgent({
   contextSchema: AgentContext,
   checkpointer: false,
   middleware: [
-    ...rails(1500, 12),
+    ...rails(1500, 20),
     toolCallLimitMiddleware({
       toolName: "write_test",
-      runLimit: 5,
+      runLimit: 6,
       exitBehavior: "continue",
     }),
     toolCallLimitMiddleware({
       toolName: "run_tests",
-      runLimit: 5,
+      runLimit: 6,
       exitBehavior: "continue",
     }),
   ],
@@ -239,8 +247,9 @@ How to work:
 1. Read the stack trace. Open the innermost in-app frame's file and the function that threw, then its callers.
 2. Work out which input or state makes that line throw this exact error.
 3. Write one small test file with write_test, next to the code or with the existing tests, in the style of the repository's other tests (look at one first). Call the real code; do not copy it into the test.
+   Call the function named in the stack trace DIRECTLY (import it, or the factory that creates it, and call it with the bad input). Do not go through HTTP or the whole app: a web server turns the real error into a plain "500" and the error message is lost, so the test cannot show the same error.
 4. Run it with run_tests. It must FAIL, with the same error type and message as Sentry, thrown from the same place. Assert the correct behaviour (what the code should do), so the test passes once the bug is fixed.
-5. Answer "reproduced" only after you saw it fail that way. Answer "cannot_reproduce" when the error depends on things a test cannot have (a third-party outage, missing environment variables, production data, the network), or when you could not make it fail the same way.
+5. Answer with the answer tool. "reproduced" only after run_tests showed it fail that way (code runs your test again and compares the error). Answer "cannot_reproduce" when the error depends on things a test cannot have (a third-party outage, missing environment variables, production data, the network), or when you could not make it fail the same way.
 
 Rules:
 - Never mock the function that throws, and never write a test that fails for another reason (a typo, a wrong import, an assertion about something else).

@@ -4,7 +4,7 @@
 import { type ToolRuntime, tool } from "@langchain/core/tools";
 import * as z from "zod";
 import { CODE_TOOLS } from "./code-tools";
-import { tidy, typecheck } from "./gates";
+import { isFormatted, tidy, typecheck } from "./gates";
 import { editDenied } from "./policy";
 import type { Spend } from "./spend";
 import type { Workspace } from "./workspace";
@@ -107,9 +107,12 @@ export const editFile = tool(
     const why = editDenied(path);
     if (why) return `REFUSED: ${path} may not be changed: ${why}`;
     const { ws } = rt.context;
+    // Only a file that was already formatted is formatted again: formatting a whole untidy file
+    // turns a one-line fix into a large, noisy diff.
+    const formatted = await isFormatted(ws, path);
     const r = await ws.file("edit", { path, old_text, new_text });
     if (!r.ok) return `REFUSED: ${r.error}`;
-    await tidy(ws, [String(r.edited)]);
+    if (formatted) await tidy(ws, [String(r.edited)]);
     if (rt.context.checkTypesAfterEdit) {
       const errors = await typecheck(ws).catch(
         (e) => `the type checker could not run: ${String(e).slice(0, 200)}`,

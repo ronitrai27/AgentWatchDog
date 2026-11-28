@@ -235,6 +235,27 @@ export async function tidy(ws: Workspace, files: string[]): Promise<void> {
     );
 }
 
+/** Whether Biome would leave this file as it is (it is already formatted). */
+export async function isFormatted(
+  ws: Workspace,
+  file: string,
+): Promise<boolean> {
+  const r = await shell(
+    ws,
+    'npx --no-install biome format "$1" >/dev/null 2>&1',
+    [file],
+    60_000,
+  );
+  return r.code === 0;
+}
+
+/** Errors and warnings Biome reports, read from its "Found N errors." lines. */
+const biomeProblems = (output: string) =>
+  [...output.matchAll(/Found (\d+) (?:error|warning)/g)].reduce(
+    (n, m) => n + Number(m[1]),
+    0,
+  );
+
 /** The 12 checks, in the order a reader sees them, plus the guardrails around them. */
 export type Group = "guard" | "security" | "quality" | "tests" | "performance";
 
@@ -369,13 +390,28 @@ export async function verify(
       }),
     () =>
       gate("Lint + format (Biome)", "quality", async () => {
-        const r = await shell(
-          fresh,
-          'npx --no-install biome check "$@" 2>&1',
-          facts.files,
-          60_000,
-        );
-        return r.code === 0 ? null : r.stdout.slice(-600);
+        const check = () =>
+          shell(
+            fresh,
+            'for f in "$@"; do [ -f "$f" ] && set -- "$@" "$f"; shift; done; [ $# -eq 0 ] && exit 0; npx --no-install biome check "$@" 2>&1',
+            facts.files,
+            60_000,
+          );
+        const r = await check();
+        if (r.code === 0) return null;
+        // A file that already had problems before the patch is judged by what the patch added:
+        // the same files at the base, through a stash that is always put back.
+        const after = biomeProblems(r.stdout);
+        await fresh.exec(["git", "-C", fresh.root, "stash", "-q"]);
+        let before = 0;
+        try {
+          before = biomeProblems((await check()).stdout);
+        } finally {
+          await fresh.exec(["git", "-C", fresh.root, "stash", "pop", "-q"]);
+        }
+        return after > before
+          ? `the patch adds Biome problems (${before} before, ${after} after): ${r.stdout.slice(-600)}`
+          : null;
       }),
     async () => {
       const ok = await gate("Production build", "quality", async () => {

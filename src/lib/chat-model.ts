@@ -211,6 +211,15 @@ export function buildTurns(state: ChatState): ChatTurn[] {
   };
 
   for (const event of state.events) {
+    if (event.type === "turn.rewound") {
+      const targetId = str(event.data.turnId);
+      const idx = turns.findIndex((t) => t.key === targetId);
+      if (idx >= 0) {
+        const removed = turns.splice(idx);
+        for (const r of removed) byKey.delete(r.key);
+      }
+      continue;
+    }
     const turn = turnFor(event);
     const d = event.data;
     turn.endedAt = event.occurredAt;

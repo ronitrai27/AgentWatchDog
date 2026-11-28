@@ -189,10 +189,53 @@ test("a user cannot write to, stop or read another user's chat", async (t) => {
     NotFoundError,
   );
   await assert.rejects(rox.stop(other.id, mine.chat), NotFoundError);
+  await assert.rejects(
+    rox.rewind(other.id, mine.chat, "00000000-0000-0000-0000-000000000000"),
+    NotFoundError,
+  );
   await assert.rejects(async () => {
     const stop = new AbortController();
     for await (const _ of rox.follow(other.id, mine.chat, 0, stop.signal)) {
       stop.abort();
     }
   }, NotFoundError);
+});
+
+test("rewind removes the turn from LangGraph memory and returns its text for editing", async (t) => {
+  const h = await boot(t);
+  if (!h) return;
+  const u = await h.user();
+  const { rox, model } = h.start([
+    { text: "First answer." },
+    { text: "Wrong second answer." },
+    { text: "Edited second answer." },
+  ]);
+  const w1 = untilDone(rox, u.id, u.chat);
+  await rox.startTurn(u.id, u.chat, "first question");
+  await w1;
+
+  const after1 = (await h.store.listEvents(u.id, u.chat)).at(-1)?.seq ?? 0;
+  const w2 = untilDone(rox, u.id, u.chat, after1);
+  const { turnId: turn2 } = await rox.startTurn(
+    u.id,
+    u.chat,
+    "typo second question",
+  );
+  await w2;
+
+  const rewound = await rox.rewind(u.id, u.chat, turn2);
+  assert.equal(rewound.turnId, turn2);
+  assert.equal(rewound.text, "typo second question");
+  assert.equal(rewound.event.type, "turn.rewound");
+
+  const afterRewind = (await h.store.listEvents(u.id, u.chat)).at(-1)?.seq ?? 0;
+  const w3 = untilDone(rox, u.id, u.chat, afterRewind);
+  await rox.startTurn(u.id, u.chat, "edited second question");
+  await w3;
+
+  // The model on the 3rd call must see turn 1 + the edited turn 2, never the rewound turn 2.
+  assert.deepEqual(
+    model?.seen[2]?.slice(1).map((m) => m.text),
+    ["first question", "First answer.", "edited second question"],
+  );
 });

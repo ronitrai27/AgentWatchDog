@@ -42,6 +42,7 @@ export function ChatPanel({
   const [draft, setDraft] = useState("");
   const [focusSignal, setFocusSignal] = useState(0);
   const [sendProblem, setSendProblem] = useState<string | null>(null);
+  const [rewinding, setRewinding] = useState(false);
   const lastSeq = useRef(0);
   lastSeq.current = chat.lastSeq;
 
@@ -118,9 +119,40 @@ export function ChatPanel({
     wasRunning.current = running;
   }, [running]);
   const turns = buildTurns(chat);
-  const lastUserText = [...turns]
-    .reverse()
-    .find((t) => t.user && !t.user.pending)?.user?.text;
+
+  async function rewind(turnId: string, fallbackText: string) {
+    if (running || rewinding) return;
+    setSendProblem(null);
+    setRewinding(true);
+    try {
+      const res = await fetch(`/api/chat/${sessionId}/rewind`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ turnId }),
+      });
+      if (!res.ok) {
+        setSendProblem(
+          res.status === 409
+            ? "Rox is still working on your last message. Wait for it to finish, or press stop."
+            : "Could not go back to that message. Try again.",
+        );
+        return;
+      }
+      const data = (await res.json().catch(() => null)) as {
+        text?: string;
+        event?: Record<string, unknown>;
+      } | null;
+      if (data?.event) dispatch({ type: "event", event: data.event as never });
+      setDraft(data?.text ?? fallbackText);
+      setFocusSignal((n) => n + 1);
+    } catch {
+      setSendProblem(
+        "Could not go back to that message. Check the connection and try again.",
+      );
+    } finally {
+      setRewinding(false);
+    }
+  }
 
   async function send(text: string) {
     const body = text.trim();
@@ -199,9 +231,12 @@ export function ChatPanel({
                           <AssistantTurn
                             turn={turn}
                             onRetry={
-                              turn.user && lastUserText && !running
+                              turn.user &&
+                              !turn.key.startsWith("loose-") &&
+                              !running &&
+                              !rewinding
                                 ? () =>
-                                    void send(turn.user?.text ?? lastUserText)
+                                    void rewind(turn.key, turn.user?.text ?? "")
                                 : undefined
                             }
                           />

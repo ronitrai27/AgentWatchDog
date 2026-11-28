@@ -581,16 +581,21 @@ export async function labFix(input: FixInput): Promise<FixResult> {
         repo,
         models,
         leftUsd: await dayLeftUsd(settings.userId),
-        services: ({ copy, attempt }) =>
-          kit.serviceGates({
-            run,
-            repo,
-            attempt,
-            copy,
-            source,
-            signal,
-            decide: models.decide,
-          }),
+        // ROX_LAB_LLM_ONLY=1 on the worker: a seeded-bug run skips k6, Schemathesis, Toxiproxy and
+        // the performance check, so a lab run measures the agents and the routing alone.
+        services:
+          input.caseId && process.env.ROX_LAB_LLM_ONLY === "1"
+            ? undefined
+            : ({ copy, attempt }) =>
+                kit.serviceGates({
+                  run,
+                  repo,
+                  attempt,
+                  copy,
+                  source,
+                  signal,
+                  decide: models.decide,
+                }),
       },
     );
     // Merge PR (Settings > Agent): Rox merges its own verified fix, then says so. Code decides

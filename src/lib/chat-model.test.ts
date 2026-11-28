@@ -288,3 +288,26 @@ test("durations are short and readable", () => {
   assert.equal(formatDuration(5200), "5s");
   assert.equal(formatDuration(65_000), "1m 05s");
 });
+
+test("turn.rewound drops that turn and any turns after it without breaking later turns", () => {
+  const state = run([
+    ev("user.message", { text: "first" }, "t1"),
+    ev("assistant.message", { text: "one" }, "t1"),
+    ev("user.message", { text: "second" }, "t2"),
+    ev("assistant.message", { text: "two" }, "t2"),
+    ev("user.message", { text: "third" }, "t3"),
+    ev("assistant.message", { text: "three" }, "t3"),
+    ev("turn.rewound", { turnId: "t2" }, null as unknown as string),
+    ev("user.message", { text: "second edited" }, "t4"),
+    ev("assistant.message", { text: "two fixed" }, "t4"),
+  ]);
+  const turns = buildTurns(state);
+  assert.deepEqual(
+    turns.map((t) => [t.key, t.user?.text]),
+    [
+      ["t1", "first"],
+      ["t4", "second edited"],
+    ],
+  );
+  assert.equal(isRunning(state), false);
+});

@@ -1,3 +1,4 @@
+import type { BaseMessageLike } from "@langchain/core/messages";
 // The fix agent as a LangGraph graph.
 //
 // A Sentry incident has no failing test yet, so it starts differently and then joins the same path:
@@ -308,7 +309,7 @@ export type FixContext = z.infer<typeof FixContext>;
 /** Anything that answers like a `createAgent` agent. */
 export type AgentLike = {
   invoke(
-    input: { messages: { role: "user"; content: string }[] },
+    input: { messages: BaseMessageLike[] },
     config: {
       context: AgentContext;
       signal?: AbortSignal;
@@ -462,6 +463,80 @@ export function compareTypeErrors(
       sum(a) - revealedErrors < sum(b) &&
       added.length === 0,
   };
+}
+
+/**
+ * Fix 2: an agent that stopped with plain text instead of its answer is asked once more, with
+ * everything it did so far. Null when it still gives none; the caller then checks the work on disk.
+ */
+async function answerAgain<T>(
+  agent: AgentLike,
+  result: { messages: unknown[]; structuredResponse?: unknown },
+  schema: z.ZodType<T>,
+  config: Parameters<AgentLike["invoke"]>[1],
+  reminder: string,
+): Promise<T | null> {
+  const first = answerOf(result, schema);
+  if (first) return first;
+  const { run, step } = config.context;
+  await emit(run, {
+    step,
+    kind: "answer.asked",
+    title: "No answer: asked once more to call the answer tool",
+  });
+  try {
+    const again = await agent.invoke(
+      {
+        messages: [
+          ...(result.messages as BaseMessageLike[]),
+          { role: "user", content: reminder },
+        ],
+      },
+      config,
+    );
+    return answerOf(again, schema);
+  } catch (e) {
+    await emit(run, {
+      step,
+      kind: "answer.failed",
+      title: `The follow-up ask failed: ${String(e).slice(0, 200)}`,
+      status: "error",
+    });
+    return null;
+  }
+}
+
+/** Fix 1: the new test file the Reproducer left on disk, found by code when it gave no answer. */
+async function writtenTest(
+  ws: Workspace,
+  workspaces: string[],
+): Promise<{ workspace: string; file: string } | null> {
+  const r = await ws.exec([
+    "git",
+    "-C",
+    ws.root,
+    "status",
+    "--porcelain",
+    "-uall",
+  ]);
+  const files = r.stdout
+    .split("\n")
+    .filter((l) => l.startsWith("?? "))
+    .map((l) => l.slice(3).trim())
+    .filter((f) => /\.(test|spec)\.(ts|tsx|js|mjs)$/.test(f));
+  for (const f of files) {
+    const workspace =
+      workspaces
+        .filter((w) => w !== "." && f.startsWith(`${w}/`))
+        .sort((a, b) => b.length - a.length)[0] ??
+      (workspaces.includes(".") ? "." : null);
+    if (workspace)
+      return {
+        workspace,
+        file: workspace === "." ? f : f.slice(workspace.length + 1),
+      };
+  }
+  return null;
 }
 
 const SYNTAX_FINDINGS: Findings = {
@@ -856,6 +931,17 @@ const reproduce: Node = async (state, rt) => {
   const earlier = state.reproNotes.length
     ? `\n\nEarlier tries that were not accepted. Do something different:\n${state.reproNotes.map((n, i) => `${i + 1}. ${n}`).join("\n")}`
     : "";
+  const config = {
+    context: {
+      run,
+      step: "reproduce",
+      ws,
+      spend,
+      workspaces: state.workspaces,
+    },
+    signal: rt.signal,
+    recursionLimit: AGENT_STEPS,
+  };
   const result = await agents.reproducer.invoke(
     {
       messages: [
@@ -865,19 +951,32 @@ const reproduce: Node = async (state, rt) => {
         },
       ],
     },
-    {
-      context: {
-        run,
-        step: "reproduce",
-        ws,
-        spend,
-        workspaces: state.workspaces,
-      },
-      signal: rt.signal,
-      recursionLimit: AGENT_STEPS,
-    },
+    config,
   );
-  const answer = answerOf(result, ReproAnswer);
+  let answer = await answerAgain(
+    agents.reproducer,
+    result,
+    ReproAnswer,
+    config,
+    'You stopped without an answer. Call the answer tool now: "reproduced" with the workspace and file of the test you wrote, or "cannot_reproduce" with the reason.',
+  );
+  // Still no answer: the test it left on disk is run and judged by code, like any claim.
+  if (!answer) {
+    const found = await writtenTest(ws, state.workspaces);
+    if (found) {
+      answer = {
+        outcome: "reproduced",
+        ...found,
+        reason:
+          "no answer from the Reproducer; the test it wrote is checked by code",
+      };
+      await emit(run, {
+        step: "reproduce",
+        kind: "answer.from_disk",
+        title: `No answer, so code checks the test it wrote: ${testPath(found.workspace, found.file)}`,
+      });
+    }
+  }
   await emit(run, {
     step: "reproduce",
     kind: "repro.answer",
@@ -1199,7 +1298,23 @@ const investigate: Node = async (state, rt) => {
       recursionLimit: AGENT_STEPS,
     },
   );
-  const findings = answerOf(result, Findings);
+  const findings = await answerAgain(
+    agents.investigator,
+    result,
+    Findings,
+    {
+      context: {
+        run,
+        step: "investigate",
+        ws,
+        spend,
+        workspaces: state.workspaces,
+      },
+      signal: rt.signal,
+      recursionLimit: AGENT_STEPS,
+    },
+    "You stopped without an answer. Call the answer tool now with the outcome, the cause, the proving lines and the plan.",
+  );
   if (!findings) {
     // Say why there is no answer: cut at its length limit, or it simply never gave one.
     const last = [...result.messages]
@@ -1374,6 +1489,18 @@ const fix: Node = async (state, rt) => {
   const lessons = history
     ? `\n\nEarlier attempts:\n${history}${state.progress ? "" : "\n\nThe working copy is back to the code as given: no earlier attempt's edits are in it. Make every edit the fix needs in this attempt, including the ones an earlier attempt got right."}`
     : "";
+  const config = {
+    context: {
+      run,
+      step: "fix",
+      ws,
+      spend,
+      workspaces: state.workspaces,
+      checkTypesAfterEdit: syntax,
+    },
+    signal: rt.signal,
+    recursionLimit: AGENT_STEPS,
+  };
   const result = await agents.engineer.invoke(
     {
       messages: [
@@ -1389,23 +1516,37 @@ Workspaces: ${state.workspaces.join(", ")}${prFilesNote(state.change)}${lessons}
         },
       ],
     },
-    {
-      context: {
-        run,
-        step: "fix",
-        ws,
-        spend,
-        workspaces: state.workspaces,
-        checkTypesAfterEdit: syntax,
-      },
-      signal: rt.signal,
-      recursionLimit: AGENT_STEPS,
-    },
+    config,
   );
-  const answer = answerOf(result, FixAnswer);
+  let answer = await answerAgain(
+    agents.engineer,
+    result,
+    FixAnswer,
+    config,
+    'You stopped without an answer. Call the answer tool now: outcome "fixed" or "give_up", a summary of what you changed, and a pull request title starting with "fix: ".',
+  );
   // The patch is what is on disk, not what the model says it did.
   const patch = await ws.patch();
   const facts = inspectPatch(patch);
+  // Still no answer but edits on disk: code checks them (type check, then Verify) instead of
+  // throwing them away.
+  if (!answer && patch.trim()) {
+    answer = {
+      outcome: "fixed",
+      summary:
+        "The Engineer gave no answer; its edits on disk were checked by code.",
+      title:
+        `fix: ${(facts.files[0] ?? "the failing code").split("/").pop()}`.slice(
+          0,
+          72,
+        ),
+    };
+    await emit(run, {
+      step: "fix",
+      kind: "answer.from_disk",
+      title: `No answer, so code checks the edits on disk (${facts.files.length} files)`,
+    });
+  }
   await emit(run, {
     step: "fix",
     kind: "attempt",
