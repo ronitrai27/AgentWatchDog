@@ -226,6 +226,8 @@ export function ConnectionsView({
   betterstack,
   vercel,
   vercelNotice,
+  grafana,
+  grafanaNotice,
   reportTo: _reportTo,
 }: {
   isJudge?: boolean;
@@ -238,6 +240,9 @@ export function ConnectionsView({
   vercel: { connected: boolean; ready: boolean; error: string | null };
   /** The result of a Vercel sign-in that just came back, from the URL. */
   vercelNotice: { ok: boolean; text: string } | null;
+  /** Grafana Cloud signs in with OAuth too (read scopes only). */
+  grafana: { connected: boolean };
+  grafanaNotice: { ok: boolean; text: string } | null;
   reportTo: ReportProvider | null;
 }) {
   const router = useRouter();
@@ -253,6 +258,23 @@ export function ConnectionsView({
     sentry: sentry !== null,
     betterstack: betterstack !== null,
     vercel: vercel.connected,
+    grafana: grafana.connected,
+  };
+
+  // Grafana: Connect goes through Grafana Cloud's sign-in; Connected offers to forget the tokens.
+  const toggleGrafana = async () => {
+    if (!grafana.connected) {
+      window.location.href = "/api/connections/grafana/start";
+      return;
+    }
+    if (
+      !window.confirm(
+        "Disconnect Grafana? Rox will stop reading your metrics, logs and alerts.",
+      )
+    )
+      return;
+    await fetch("/api/connections/grafana", { method: "DELETE" });
+    router.refresh();
   };
 
   // Vercel: Connect goes through Vercel's own sign-in; Connected offers to forget the tokens.
@@ -283,7 +305,9 @@ export function ConnectionsView({
             ? setBetterstackOpen(true)
             : id === "vercel"
               ? void toggleVercel()
-              : undefined;
+              : id === "grafana"
+                ? void toggleGrafana()
+                : undefined;
 
   const _activeCount = Object.values(enabled).filter(Boolean).length;
 
@@ -315,6 +339,18 @@ export function ConnectionsView({
             }`}
           >
             Vercel: {vercelNotice?.text ?? vercel.error}
+          </p>
+        )}
+        {grafanaNotice && (
+          <p
+            role={grafanaNotice.ok ? "status" : "alert"}
+            className={`mb-4 rounded-sm border px-4 py-2.5 text-[13px] ${
+              grafanaNotice.ok
+                ? "border-green-800/30 bg-white text-ink"
+                : "border-destructive/30 bg-destructive/5 text-destructive"
+            }`}
+          >
+            Grafana: {grafanaNotice.text}
           </p>
         )}
         <div className="mt-3 mb-10 grid gap-4 lg:grid-cols-2">

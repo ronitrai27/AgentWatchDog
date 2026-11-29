@@ -1,11 +1,11 @@
-"use client";
+﻿"use client";
 
 // A subagent at work, drawn live from its `subagent.step` events:
 //
-//   ◌ Running the Sentry subagent  [Sentry] [MCP]  2 of 3   ⌄
-//   │ ✓ Ran search_issues query:"is:unresolved"        ›
-//   │ ✓ Ran get_issue_details issueId:"PROJ-12"        ›
-//   │ ◌ Running get_event_stacktrace eventId:"…"
+//   â—Œ Running the Sentry subagent  [Sentry] [MCP]  2 of 3   âŒ„
+//   â”‚ âœ“ Ran search_issues query:"is:unresolved"        â€º
+//   â”‚ âœ“ Ran get_issue_details issueId:"PROJ-12"        â€º
+//   â”‚ â—Œ Running get_event_stacktrace eventId:"â€¦"
 //
 // Each finished call opens to what the app returned; the subagent's answer closes the list.
 import {
@@ -14,7 +14,6 @@ import {
   CircleCheckIcon,
   LoaderCircleIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import {
   CodeBlock,
@@ -38,6 +37,7 @@ import {
   type SubStep,
 } from "@/lib/chat-model";
 import { Markdown } from "./markdown";
+import { useAutoOpen } from "./use-auto-open";
 
 /** Subagents wear Rox's brand green, so their work reads apart from Rox's own steps. */
 const ACCENT = {
@@ -52,6 +52,7 @@ const NAMES: Record<string, string> = {
   betterstack: "Better Stack",
   sentry: "Sentry",
   vercel: "Vercel",
+  grafana: "Grafana",
 };
 
 function pretty(output: string): string {
@@ -136,12 +137,7 @@ export function SubagentTrace({
   const running = step.status === "running";
   const failed = step.status === "error";
   const name = NAMES[subagent.source] ?? subagent.source;
-  const [open, setOpen] = useState(running);
-  const wasRunning = useRef(running);
-  useEffect(() => {
-    if (wasRunning.current && !running) setOpen(false);
-    wasRunning.current = running;
-  }, [running]);
+  const [open, setOpen] = useAutoOpen(running);
 
   const done = subagent.steps.filter((s) => s.status !== "running").length;
   const count = subagent.steps.length;
@@ -174,14 +170,14 @@ export function SubagentTrace({
             {name}
           </Badge>
           <Badge variant="outline" className={ACCENT.badge}>
-            MCP · read-only
+            MCP Â· read-only
           </Badge>
           <TraceDescription>
             {running
               ? count > 0
                 ? `${done} of ${count}`
                 : ""
-              : `${count} ${count === 1 ? "call" : "calls"}${took ? ` · ${took}` : ""}`}
+              : `${count} ${count === 1 ? "call" : "calls"}${took ? ` Â· ${took}` : ""}`}
           </TraceDescription>
         </TraceLine>
       </TraceCollapsibleTrigger>
@@ -196,7 +192,7 @@ export function SubagentTrace({
         )}
         {count === 0 && running && (
           <TraceLine status="running">
-            <TraceTitle>Connecting to {name}…</TraceTitle>
+            <TraceTitle>Connecting to {name}â€¦</TraceTitle>
           </TraceLine>
         )}
         {subagent.steps.map((s) => (

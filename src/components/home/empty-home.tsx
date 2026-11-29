@@ -439,6 +439,7 @@ export function EmptyHome({
             modelId={setup.orchestrator}
             helperId={setup.subagent}
             focusSignal={focus}
+            suggestions
             leading={
               <>
                 <Connectors connected={connectedApps} />

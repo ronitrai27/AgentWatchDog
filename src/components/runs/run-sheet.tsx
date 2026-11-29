@@ -39,6 +39,7 @@ import {
   useState,
 } from "react";
 import { Brand, type BrandId } from "@/components/setup/brand";
+import { askRox, explainRunPrompt } from "@/lib/ask-rox";
 import type { RunEventView, RunView } from "@/lib/runs";
 
 export type SheetApp = {
@@ -534,7 +535,11 @@ export function RunSheet({ apps }: { apps: SheetApp[] }) {
 
         {open &&
           (shown ? (
-            <RunDetail id={shown} onStatus={setBadge} />
+            <RunDetail
+              id={shown}
+              onStatus={setBadge}
+              onAsked={() => setOpen(false)}
+            />
           ) : (
             <Empty apps={apps} onClose={() => setOpen(false)} />
           ))}
@@ -551,9 +556,12 @@ const MIN_EVENTS_PX = 200;
 function RunDetail({
   id,
   onStatus,
+  onAsked,
 }: {
   id: string;
   onStatus: (badge: HeaderBadge | null) => void;
+  /** After "Explain this run" handed the question to the chat. */
+  onAsked: () => void;
 }) {
   const { run, events } = useRunStream(id);
   const [tab, setTab] = useState<"steps" | "live">("live");
@@ -669,17 +677,33 @@ function RunDetail({
         }`}
       >
         <div className="rounded-xl border border-ink/15 bg-paper/50 p-4">
-          <div className="min-w-0">
-            <p
-              className="truncate text-[14px] font-semibold text-ink"
-              title={run.title ?? undefined}
-            >
-              {run.title ?? run.repo ?? "Pipeline run"}
-            </p>
-            {run.pr && (
-              <p className="mt-0.5 truncate text-[12px] font-medium text-ink/75">
-                PR #{run.pr}
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p
+                className="truncate text-[14px] font-semibold text-ink"
+                title={run.title ?? undefined}
+              >
+                {run.title ?? run.repo ?? "Pipeline run"}
               </p>
+              {run.pr && (
+                <p className="mt-0.5 truncate text-[12px] font-medium text-ink/75">
+                  PR #{run.pr}
+                </p>
+              )}
+            </div>
+            {!live && (
+              <button
+                type="button"
+                onClick={() => {
+                  askRox(explainRunPrompt(run.id, run.title));
+                  onAsked();
+                }}
+                title="Ask Rox to explain this run: root cause, files and lines, checks, and what to do next"
+                className="focusable inline-flex h-7 shrink-0 items-center gap-1.5 rounded border border-ink/20 bg-white px-2.5 text-[10px] font-semibold text-ink hover:bg-paper"
+              >
+                <ActivityIcon aria-hidden="true" className="size-3.5" />
+                Explain this run
+              </button>
             )}
           </div>
 

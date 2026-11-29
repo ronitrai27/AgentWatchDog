@@ -1,7 +1,6 @@
-"use client";
+﻿"use client";
 
 import { CheckIcon, CircleAlertIcon, LoaderCircleIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import {
   CodeBlock,
   CodeBlockActions,
@@ -25,6 +24,7 @@ import {
 } from "@/components/ui/trace";
 import { formatDuration, type Step } from "@/lib/chat-model";
 import { SubagentTrace } from "./subagent-trace";
+import { useAutoOpen } from "./use-auto-open";
 
 function pretty(output: string): string {
   try {
@@ -109,16 +109,11 @@ function StepRow({ step }: { step: Step }) {
 export function ToolSteps({ steps }: { steps: Step[] }) {
   const running = steps.some((s) => s.status === "running");
   const failed = steps.filter((s) => s.status === "error").length;
-  const [open, setOpen] = useState(running);
-  const wasRunning = useRef(running);
-  useEffect(() => {
-    if (wasRunning.current && !running) setOpen(false);
-    wasRunning.current = running;
-  }, [running]);
+  const [open, setOpen] = useAutoOpen(running);
   // A Task: while it runs, the title is the step Rox is on; once done, what it did.
   const current = steps.find((s) => s.status === "running");
   const title = current
-    ? `${current.title}…`
+    ? `${current.title}â€¦`
     : `Researched in ${steps.length} ${steps.length === 1 ? "step" : "steps"}${
         failed > 0 ? `, ${failed} failed` : ""
       }`;
