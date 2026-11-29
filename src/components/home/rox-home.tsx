@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { SquarePenIcon } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
@@ -101,6 +101,7 @@ export function RoxHome({
                 takeFirst={takeFirst}
                 modelId={setup.orchestrator}
                 helperId={setup.subagent}
+                isJudge={isJudge}
               />
             </div>
           </motion.div>

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { withUser } from "@/lib/db";
 import { getSession } from "@/lib/session";
 import { listSessions } from "@/lib/sessions";
 
@@ -9,6 +10,18 @@ export async function GET() {
     return NextResponse.json({ error: "signed_out" }, { status: 401 });
   try {
     const chats = await listSessions(session.uid, { limit: 50 });
+    // Chats started from Slack or Telegram, from the thread they continue (inbound_threads).
+    const sources = new Map<string, "slack" | "telegram">();
+    const { rows } = await withUser(session.uid, (c) =>
+      c.query<{ session_id: string; thread_key: string }>(
+        "SELECT session_id, thread_key FROM inbound_threads WHERE user_id = $1",
+        [session.uid],
+      ),
+    );
+    for (const r of rows) {
+      const p = r.thread_key.split(":")[0];
+      if (p === "slack" || p === "telegram") sources.set(r.session_id, p);
+    }
     return NextResponse.json(
       {
         // A chat nobody wrote in is not history.
@@ -18,6 +31,7 @@ export async function GET() {
             id: c.id,
             name: c.name,
             updatedAt: c.updatedAt.toISOString(),
+            source: sources.get(c.id) ?? null,
           })),
       },
       { headers: { "Cache-Control": "no-store" } },

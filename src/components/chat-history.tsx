@@ -4,8 +4,15 @@ import { ChevronDownIcon, Trash2Icon } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import { Brand } from "./setup/brand";
 
-type Chat = { id: string; name: string; updatedAt: string };
+type Chat = {
+  id: string;
+  name: string;
+  updatedAt: string;
+  /** Set when the chat started from Slack or Telegram. */
+  source?: "slack" | "telegram" | null;
+};
 
 /** Event the chat panel fires when a turn ends, so this list refreshes. */
 export const CHATS_CHANGED = "rox:chats-changed";
@@ -96,11 +103,12 @@ export function ChatHistory({ onNavigate }: { onNavigate?: () => void }) {
                   onClick={onNavigate}
                   title={chat.name}
                   aria-current={active ? "page" : undefined}
-                  className={`min-w-0 flex-1 truncate px-2 text-[13px] leading-8 text-ink ${
+                  className={`flex min-w-0 flex-1 items-center gap-1.5 px-2 text-[13px] leading-8 text-ink ${
                     active ? "font-medium text-black" : ""
                   }`}
                 >
-                  {chat.name}
+                  {chat.source && <Brand id={chat.source} size={14} />}
+                  <span className="truncate">{chat.name}</span>
                 </Link>
                 <button
                   type="button"

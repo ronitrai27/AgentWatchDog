@@ -32,30 +32,56 @@ export default async function HomeLayout({ children }: LayoutProps<"/home">) {
   ]);
   const slack = reports?.connections.find((c) => c.provider === "slack");
   // What the run sheet lists when nothing runs: read from the database, like the Connections page.
-  const apps: SheetApp[] = [
-    {
-      id: "github",
-      name: "GitHub",
-      connected: Boolean(setup?.repo),
-      detail: setup?.repo ?? "No repository chosen",
-    },
-    {
-      id: "slack",
-      name: "Slack",
-      connected: Boolean(slack),
-      detail: slack
-        ? `#${slack.channelName ?? slack.channelId} gets the reports`
-        : "Reports after every run",
-    },
-    {
-      id: "sentry",
-      name: "Sentry",
-      connected: Boolean(sentry),
-      detail: sentry
-        ? `${sentry.project} wakes Rox`
-        : "Wakes Rox on new errors",
-    },
-  ];
+  // Quick Judge Mode: nothing to connect. The bundled app stands in for GitHub, Slack reports are
+  // off, and Sentry is a recorded event the Demo Sentry error run replays.
+  const apps: SheetApp[] = isJudge
+    ? [
+        {
+          id: "github",
+          name: "GitHub",
+          connected: true,
+          demo: true,
+          detail: "Bundled demo app: Testing_SRE_Demo_App",
+        },
+        {
+          id: "slack",
+          name: "Slack",
+          connected: false,
+          demo: true,
+          detail: "Test mode: demo runs report nowhere",
+        },
+        {
+          id: "sentry",
+          name: "Sentry",
+          connected: false,
+          demo: true,
+          detail: "A recorded event: Run demo Sentry error",
+        },
+      ]
+    : [
+        {
+          id: "github",
+          name: "GitHub",
+          connected: Boolean(setup?.repo),
+          detail: setup?.repo ?? "No repository chosen",
+        },
+        {
+          id: "slack",
+          name: "Slack",
+          connected: Boolean(slack),
+          detail: slack
+            ? `#${slack.channelName ?? slack.channelId} gets the reports`
+            : "Reports after every run",
+        },
+        {
+          id: "sentry",
+          name: "Sentry",
+          connected: Boolean(sentry),
+          detail: sentry
+            ? `${sentry.project} wakes Rox`
+            : "Wakes Rox on new errors",
+        },
+      ];
 
   return (
     <AppShell

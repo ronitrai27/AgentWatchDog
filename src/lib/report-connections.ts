@@ -137,7 +137,14 @@ export async function findLinkedTelegramChat(
   const client = telegramFromEnv();
   if (!client) throw new Error("TELEGRAM_BOT_TOKEN is not set in .env.");
   const code = telegramLinkCode(userId);
-  const starts = await client.startMessages(AbortSignal.timeout(8000));
+  // While this server reads the bot's messages (telegram-poller), Telegram no longer hands them
+  // out twice: the poller keeps the "/start <code>" ones for this.
+  const { recentStarts, telegramPollerActive } = await import(
+    "./telegram-poller"
+  );
+  const starts = telegramPollerActive()
+    ? recentStarts()
+    : await client.startMessages(AbortSignal.timeout(8000));
   const mine = starts
     .filter((m) => m.payload === code)
     .sort((a, b) => b.date - a.date);

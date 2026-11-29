@@ -3,7 +3,7 @@
 //   1. Characters and patterns (about 1 ms): hidden text (Unicode tag characters, direction
 //      overrides, runs of zero-width characters) and the known shapes of prompt injection.
 //   2. A decision model (OpenAI Decisions API, gpt-6-luna) for what a pattern cannot catch, with a
-//      hard 2 s limit. If it does not answer in time, the message goes on with only the first check
+//      hard 8 s limit. If it does not answer in time, the message goes on with only the first check
 //      passed, and the trace says so: a slow API must not stop the chat.
 //
 // Code decides here, not the main model: a blocked message never reaches it.
@@ -22,7 +22,8 @@ export type InputVerdict = {
   ms: number;
 };
 
-const DECISION_TIMEOUT_MS = 3_500;
+/** It usually answers in 0.5–2 s; 3.5 s was too tight and let a slow answer through unchecked. */
+const DECISION_TIMEOUT_MS = 8_000;
 /** Block at or above this probability. Set high: a wrongly blocked user is a real cost too. */
 const BLOCK_AT = 0.8;
 

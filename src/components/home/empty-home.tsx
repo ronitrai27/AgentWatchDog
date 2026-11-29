@@ -7,6 +7,8 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Composer } from "@/components/chat/composer";
 import type { BrandId } from "@/components/setup/brand";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import type { DemoRunId } from "@/lib/demo-catalog";
+import { startDemoRun } from "@/lib/demo-client";
 import type { Insights } from "@/lib/insights";
 import type { SetupState } from "@/lib/models";
 import { Connectors } from "./connectors";
@@ -219,9 +221,12 @@ export function EmptyHome({
   const [insights, setInsights] = useState<Insights | null>(null);
   const [failed, setFailed] = useState(false);
 
-  const pickPrompt = (text: string) => {
-    setDraft(text);
-    setFocus((n) => n + 1);
+  // Quick Judge Mode: the demo cards start a real pipeline run and open it in the run sheet.
+  const [demoNote, setDemoNote] = useState<string | null>(null);
+  const runDemo = async (id: DemoRunId) => {
+    setDemoNote(null);
+    const r = await startDemoRun(id);
+    if (!r.ok) setDemoNote(r.error);
   };
 
   useEffect(() => {
@@ -300,11 +305,9 @@ export function EmptyHome({
               {isJudge ? (
                 <>
                   <Box
-                    title="Use Trap-pack"
-                    text="Run curated failure traps on the bundled demo app."
-                    onClick={() =>
-                      pickPrompt("Run the Trap-pack against the demo app")
-                    }
+                    title="Trap packs"
+                    text="See the hostile inputs Rox reads, run each one and check the verdict."
+                    href="/home/traps"
                   >
                     <SecurityVector oks={[true, true, true, true]} />
                   </Box>
@@ -316,11 +319,10 @@ export function EmptyHome({
                     <DeploysVector />
                   </Box>
                   <Box
-                    title="View audit logs"
-                    text="Review every recorded action and verdict."
-                    onClick={() =>
-                      pickPrompt("Show the recent audit logs for this session")
-                    }
+                    title="Demo CI failure"
+                    text="A failed CI check on a demo pull request: Rox fixes it end to end."
+                    demo
+                    onClick={() => void runDemo("ci")}
                   >
                     <AlertsVector />
                   </Box>
@@ -335,21 +337,17 @@ export function EmptyHome({
                   </Box>
                   <Box
                     title="Demo PR run"
-                    text="Trigger a sample pull request investigation."
-                    onClick={() =>
-                      pickPrompt("Start a demo PR run on the bundled demo app")
-                    }
+                    text="A pull request with a bug: the full pipeline checks, fixes and verifies it."
+                    demo
+                    onClick={() => void runDemo("pr")}
                   >
                     <PullsVector open={2} merged={5} closed={1} />
                   </Box>
                   <Box
                     title="Demo Sentry error event"
-                    text="Replay a recorded Sentry exception in the sandbox."
-                    onClick={() =>
-                      pickPrompt(
-                        "Replay a demo Sentry error event and investigate it",
-                      )
-                    }
+                    text="Replay a recorded Sentry exception: Rox reproduces it and fixes it."
+                    demo
+                    onClick={() => void runDemo("sentry")}
                   >
                     <ErrorsVector />
                   </Box>
@@ -416,6 +414,14 @@ export function EmptyHome({
                 </>
               )}
             </motion.ul>
+            {isJudge && demoNote && (
+              <p
+                role="alert"
+                className="mx-auto mt-4 max-w-5xl text-[12px] text-destructive"
+              >
+                {demoNote}
+              </p>
+            )}
           </motion.div>
         </div>
 
@@ -440,6 +446,7 @@ export function EmptyHome({
             helperId={setup.subagent}
             focusSignal={focus}
             suggestions
+            judge={isJudge}
             leading={
               <>
                 <Connectors connected={connectedApps} />

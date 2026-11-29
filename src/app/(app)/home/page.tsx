@@ -45,6 +45,10 @@ export default async function HomePage({
           name={displayName}
           connectedApps={connectedApps.slice(0, 3)}
           reopenAt={typeof params.setup === "string" ? params.setup : undefined}
+          reportTo={reportData?.reportTo ?? null}
+          reportConnected={(reportData?.connections ?? []).map(
+            (c) => c.provider,
+          )}
           extras={
             <>
               <Recommended isJudge={isJudge} />

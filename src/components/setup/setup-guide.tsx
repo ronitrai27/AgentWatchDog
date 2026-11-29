@@ -12,10 +12,11 @@ import {
 import { Brand, type BrandId } from "./brand";
 import { ModelsStep } from "./models-step";
 import { RepoStep } from "./repo-step";
+import { ReportStep } from "./report-step";
 import { SandboxStep } from "./sandbox-step";
 
-type StepId = "signIn" | "repo" | "models" | "sandbox";
-const ORDER: StepId[] = ["signIn", "repo", "models", "sandbox"];
+type StepId = "signIn" | "repo" | "models" | "sandbox" | "report";
+const ORDER: StepId[] = ["signIn", "repo", "models", "sandbox", "report"];
 /** Lets the check and the rail finish drawing before the next step opens. */
 const ADVANCE_DELAY = 520;
 /** A little longer on the last step, so the full bar is seen before it closes. */
@@ -145,7 +146,10 @@ function Progress({ done }: { done: boolean[] }) {
         aria-valuemin={0}
         aria-valuemax={done.length}
         aria-valuenow={count}
-        className="grid flex-1 grid-cols-4 gap-1"
+        className="grid flex-1 gap-1"
+        style={{
+          gridTemplateColumns: `repeat(${done.length}, minmax(0, 1fr))`,
+        }}
       >
         {done.map((isDone, index) => (
           <span
@@ -189,6 +193,8 @@ export function SetupGuide({
   connectedApps,
   reopenAt,
   extras,
+  reportTo,
+  reportConnected,
 }: {
   initial: SetupState;
   isJudge: boolean;
@@ -199,15 +205,28 @@ export function SetupGuide({
   reopenAt?: string;
   /** Shown below the guide, and only while the guide is open. */
   extras?: ReactNode;
+  /** Where run reports and merge approvals go (user_setup.report_to). */
+  reportTo: "slack" | "telegram" | null;
+  /** Report apps that are connected. */
+  reportConnected: string[];
 }) {
   const router = useRouter();
   const [state, setState] = useState(initial);
   // A finished guide stays closed until it is asked for.
   const [closed, setClosed] = useState(() => isSetUp(initial, isJudge));
   const shown = reopenAt !== undefined || !closed;
-  const progress = setupProgress(state, isJudge);
-  const finished = isSetUp(state, isJudge);
-  const firstOpen = (from: ReturnType<typeof setupProgress>) =>
+  // The reporting step is part of the guide but not of isSetUp: it can be skipped, and accounts
+  // set up before it existed are not sent back to the guide.
+  const [report, setReport] = useState(reportTo);
+  const [reportDone, setReportDone] = useState(reportTo !== null);
+  const withReport = (s: SetupState, done: boolean) => ({
+    ...setupProgress(s, isJudge),
+    report: done,
+  });
+  const progress = withReport(state, reportDone);
+  const allDone = (p: Record<StepId, boolean>) => ORDER.every((id) => p[id]);
+  const finished = allDone(progress);
+  const firstOpen = (from: Record<StepId, boolean>) =>
     ORDER.find((id) => !from[id]) ?? null;
 
   const [open, setOpen] = useState<StepId | null>(
@@ -220,14 +239,16 @@ export function SetupGuide({
   useEffect(() => () => clearTimeout(timer.current), []);
 
   /** Saves the change, lets the checkpoint draw, then opens what is next. */
-  function complete(change: Partial<SetupState>) {
+  function complete(change: Partial<SetupState>, nextReportDone = reportDone) {
     const next = { ...state, ...change };
-    const justFinished = !finished && isSetUp(next, isJudge);
+    const nextProgress = withReport(next, nextReportDone);
+    const justFinished = !finished && allDone(nextProgress);
     setState(next);
+    setReportDone(nextReportDone);
     clearTimeout(timer.current);
     timer.current = setTimeout(
       () => {
-        setOpen(firstOpen(setupProgress(next, isJudge)));
+        setOpen(firstOpen(nextProgress));
         if (!justFinished) return;
         setClosed(true);
         if (reopenAt !== undefined) router.replace("/home");
@@ -274,8 +295,8 @@ export function SetupGuide({
           {finished
             ? `Everything Rox needs for ${state.repo} is in place.`
             : isJudge
-              ? "Four short steps on the bundled demo app. No accounts and no keys."
-              : "Four steps, then Rox has what it needs to work on your repository."}
+              ? "Five short steps on the bundled demo app. No accounts and no keys."
+              : "Five steps, then Rox has what it needs to work on your repository."}
         </p>
 
         <div>
@@ -326,7 +347,6 @@ export function SetupGuide({
               </Step>
               <Step
                 {...step("sandbox")}
-                last
                 title="Choose a sandbox"
                 summary={
                   <>
@@ -336,6 +356,33 @@ export function SetupGuide({
                 }
               >
                 <SandboxStep onSaved={() => complete({ sandbox: "docker" })} />
+              </Step>
+              <Step
+                {...step("report")}
+                last
+                title="Choose where Rox reports"
+                summary={
+                  isJudge ? (
+                    "Demo: switch to live mode to test"
+                  ) : report ? (
+                    <>
+                      <Brand id={report} size={18} />
+                      {report === "slack" ? "Slack" : "Telegram"}
+                    </>
+                  ) : (
+                    "Skipped: choose later in Settings"
+                  )
+                }
+              >
+                <ReportStep
+                  isJudge={isJudge}
+                  current={report}
+                  connected={reportConnected}
+                  onDone={(choice) => {
+                    if (choice) setReport(choice);
+                    complete({}, true);
+                  }}
+                />
               </Step>
             </ol>
           </div>

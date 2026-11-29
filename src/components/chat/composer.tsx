@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { ArrowUpIcon, MicIcon, SquareIcon } from "lucide-react";
 import {
@@ -121,6 +121,7 @@ export function Composer({
   focusSignal,
   leading,
   suggestions = false,
+  judge = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -137,6 +138,8 @@ export function Composer({
   leading?: ReactNode;
   /** Show the suggested questions above the box. Clicking one fills the box; nothing is sent. */
   suggestions?: boolean;
+  /** Quick Judge Mode: the chips start demo runs and open the trap packs. */
+  judge?: boolean;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
   const main = findModel(modelId);
@@ -173,6 +176,7 @@ export function Composer({
     >
       {suggestions && (
         <Suggestions
+          judge={judge}
           disabled={disabled || running}
           onPick={(text) => {
             onChange(text);
@@ -255,7 +259,7 @@ export function Composer({
               <TooltipContent>
                 {dictate.supported
                   ? dictate.listening
-                    ? "Listening… click to stop"
+                    ? "Listeningâ€¦ click to stop"
                     : "Dictate"
                   : "Voice input is not supported in this browser"}
               </TooltipContent>
