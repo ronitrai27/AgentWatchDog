@@ -57,6 +57,8 @@ export type SetupRow = {
   sandboxCheckedAt: Date | null;
   /** The Sentry project whose webhooks wake Rox for this user; null when not connected. */
   sentry?: { org: string; project: string; connectedAt: Date } | null;
+  /** The Better Stack heartbeat or monitor that is this user's; null when not connected. */
+  betterstack?: { kind: string; id: string; name: string } | null;
   /** The invocation triggers on in Settings > Workflow ("sentry:new_issue", ...). */
   triggers?: string[];
 };
@@ -517,10 +519,14 @@ export function createStore(db: Db) {
           sentry_org: string | null;
           sentry_project: string | null;
           sentry_connected_at: Date | null;
+          betterstack_source_kind: string | null;
+          betterstack_source_id: string | null;
+          betterstack_source_name: string | null;
           triggers: string[];
         }>(
           `SELECT repo, repo_installation_id, orchestrator_model, subagent_model, sandbox, sandbox_checked_at,
-                  sentry_org, sentry_project, sentry_connected_at, triggers
+                  sentry_org, sentry_project, sentry_connected_at,
+                  betterstack_source_kind, betterstack_source_id, betterstack_source_name, triggers
              FROM user_setup WHERE user_id = $1`,
           [userId],
         );
@@ -542,6 +548,15 @@ export function createStore(db: Db) {
                       org: r.sentry_org,
                       project: r.sentry_project,
                       connectedAt: r.sentry_connected_at,
+                    }
+                  : null,
+              betterstack:
+                r.betterstack_source_kind && r.betterstack_source_id
+                  ? {
+                      kind: r.betterstack_source_kind,
+                      id: r.betterstack_source_id,
+                      name:
+                        r.betterstack_source_name ?? r.betterstack_source_id,
                     }
                   : null,
               triggers: r.triggers,
@@ -690,6 +705,65 @@ export function createStore(db: Db) {
           [userId, provider],
         );
         return rows[0] ?? null;
+      });
+    },
+
+    /** An MCP server's OAuth row (Vercel): the client and the encrypted token set. Null when not connected. */
+    async getMcpOAuth(
+      userId: string,
+      provider: "vercel",
+    ): Promise<{ clientInfo: unknown; secret: StoredKey } | null> {
+      return db.withUser(userId, async (c) => {
+        const { rows } = await c.query<{
+          client_info: unknown;
+          iv: Buffer;
+          ciphertext: Buffer;
+          tag: Buffer;
+        }>(
+          "SELECT client_info, iv, ciphertext, tag FROM mcp_oauth WHERE user_id = $1 AND provider = $2",
+          [userId, provider],
+        );
+        const r = rows[0];
+        return r
+          ? {
+              clientInfo: r.client_info,
+              secret: {
+                iv: r.iv,
+                ciphertext: r.ciphertext,
+                tag: r.tag,
+                models: [],
+              },
+            }
+          : null;
+      });
+    },
+
+    /** Saves a refreshed token set (already encrypted) or new client information. */
+    async saveMcpOAuth(
+      userId: string,
+      provider: "vercel",
+      update: {
+        clientInfo?: unknown;
+        secret?: { iv: Buffer; ciphertext: Buffer; tag: Buffer };
+      },
+    ): Promise<void> {
+      await db.withUser(userId, async (c) => {
+        if (update.secret)
+          await c.query(
+            "UPDATE mcp_oauth SET iv = $3, ciphertext = $4, tag = $5, refreshed_at = now() WHERE user_id = $1 AND provider = $2",
+            [
+              userId,
+              provider,
+              update.secret.iv,
+              update.secret.ciphertext,
+              update.secret.tag,
+            ],
+          );
+        if (update.clientInfo !== undefined)
+          await c.query(
+            "UPDATE mcp_oauth SET client_info = $3 WHERE user_id = $1 AND provider = $2",
+            [userId, provider, JSON.stringify(update.clientInfo)],
+          );
       });
     },
 

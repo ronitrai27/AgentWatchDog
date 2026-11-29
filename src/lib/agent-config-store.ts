@@ -3,6 +3,7 @@ import {
   type AgentConfig,
   CONFIG_COLUMNS,
   type ConfigRow,
+  MAX_RUN_COST_SQL,
   RUNS_TODAY_SQL,
   TODAY_SQL,
   type TodayRow,
@@ -11,25 +12,34 @@ import {
 import { withUser } from "./db";
 import { costUsd } from "./models";
 
-export async function getAgentConfig(
-  userId: string,
-): Promise<{ config: AgentConfig; spentTodayUsd: number }> {
+export async function getAgentConfig(userId: string): Promise<{
+  config: AgentConfig;
+  spentTodayUsd: number;
+  maxRunCostUsd: number;
+}> {
   return withUser(userId, async (c) => {
     const config = await c.query<ConfigRow>(
       `SELECT ${CONFIG_COLUMNS} FROM agent_config WHERE user_id = $1`,
       [userId],
     );
     const today = await c.query<TodayRow>(TODAY_SQL);
-    // Chat turns and pipeline runs share the one day budget.
     const runs = await c.query<{ usd: string }>(RUNS_TODAY_SQL, [userId]);
+    const maxRun = await c.query<{ usd: string }>(MAX_RUN_COST_SQL, [userId]);
+    const raw = config.rows[0];
+    // Migrate untouched legacy default ($5) to the new $2 per-run default on read.
+    const normalized =
+      raw && Number(raw.day_budget_usd) === 5
+        ? { ...raw, day_budget_usd: "2.00" }
+        : raw;
     return {
-      config: toConfig(config.rows[0]),
+      config: toConfig(normalized),
       spentTodayUsd:
         Number(runs.rows[0]?.usd ?? 0) +
         today.rows.reduce(
           (sum, r) => sum + costUsd(r.model, Number(r.input), Number(r.output)),
           0,
         ),
+      maxRunCostUsd: Number(maxRun.rows[0]?.usd ?? 0),
     };
   });
 }

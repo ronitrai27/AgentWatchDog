@@ -24,6 +24,7 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { formatDuration, type Step } from "@/lib/chat-model";
+import { SubagentTrace } from "./subagent-trace";
 
 function pretty(output: string): string {
   try {
@@ -34,6 +35,8 @@ function pretty(output: string): string {
 }
 
 function StepRow({ step }: { step: Step }) {
+  if (step.subagent)
+    return <SubagentTrace step={step} subagent={step.subagent} />;
   const status =
     step.status === "running"
       ? "running"

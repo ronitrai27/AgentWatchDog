@@ -6,6 +6,10 @@ import {
   betterstackFromEnv,
   ensureWebhook,
 } from "@agent/integrations/betterstack";
+import {
+  escapeTelegramHtml,
+  telegramFromEnv,
+} from "@agent/integrations/telegram";
 import { revalidatePath } from "next/cache";
 import { type AgentConfig, configProblem } from "@/lib/agent-config";
 import { writeAgentConfig } from "@/lib/agent-config-store";
@@ -27,9 +31,16 @@ import {
 import { checkProviderKey } from "@/lib/provider-check";
 import {
   checkSlack,
+  checkTelegram,
+  findLinkedTelegramChat,
+  getReportConnections,
   removeReportConnection,
   type SlackCheck,
   saveSlackConnection,
+  saveTelegramConnection,
+  setReportTo,
+  type TelegramCheck,
+  telegramStartLink,
 } from "@/lib/report-connections";
 import {
   checkSentry,
@@ -359,6 +370,98 @@ export async function connectSlack(channelId: string): Promise<Result> {
     workspace: check.workspace,
     channel: channel.name,
   });
+  revalidatePath("/home/connections");
+  return { ok: true };
+}
+
+/** Checks the Telegram bot token and gives this user's Start link. Returns no token. */
+export async function checkTelegramConnection(): Promise<
+  Result<{ check: TelegramCheck; link: string | null }>
+> {
+  const session = await getSession();
+  if (!session) return SIGNED_OUT;
+  const check = await checkTelegram();
+  let link: string | null = null;
+  try {
+    link =
+      check.ready && check.botUser
+        ? telegramStartLink(session.uid, check.botUser)
+        : null;
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+  return { ok: true, check, link };
+}
+
+/**
+ * Connects Telegram: finds the chat that pressed Start with this user's link (Telegram's word,
+ * not the browser's), saves it, and says hello there so the user sees it worked.
+ */
+export async function connectTelegram(): Promise<Result<{ chat: string }>> {
+  const session = await getSession();
+  if (!session) return SIGNED_OUT;
+  const check = await checkTelegram();
+  if (!check.ready)
+    return { ok: false, error: check.error ?? "Telegram is not ready." };
+  let chat: Awaited<ReturnType<typeof findLinkedTelegramChat>>;
+  try {
+    chat = await findLinkedTelegramChat(session.uid);
+  } catch (error) {
+    return {
+      ok: false,
+      error: `Could not read the bot's messages: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  if (!chat)
+    return {
+      ok: false,
+      error:
+        "No Start yet. Open the link, press Start in Telegram, then check again.",
+    };
+  try {
+    await saveTelegramConnection(session.uid, {
+      botUser: check.botUser,
+      chatId: chat.id,
+      chatName: chat.name,
+    });
+  } catch {
+    return NOT_SAVED;
+  }
+  await telegramFromEnv()
+    ?.sendMessage({
+      chatId: chat.id,
+      html: `<b>Rox is connected</b>\nRun reports will arrive here when Telegram is chosen in Settings › Workflow.\nChat: ${escapeTelegramHtml(chat.name)}`,
+      signal: AbortSignal.timeout(8000),
+    })
+    .catch(() => null);
+  await audit(session.uid, "connection.telegram", { chat: chat.name });
+  revalidatePath("/home/connections");
+  revalidatePath("/home/settings");
+  return { ok: true, chat: chat.name };
+}
+
+/** Chooses which connected app gets the run reports. Only a connected app can be chosen. */
+export async function chooseReportChannel(provider: string): Promise<Result> {
+  const session = await getSession();
+  if (!session) return SIGNED_OUT;
+  if (provider !== "slack" && provider !== "telegram")
+    return { ok: false, error: "Unknown app." };
+  try {
+    const { connections } = await getReportConnections(session.uid);
+    if (!connections.some((c) => c.provider === provider))
+      return {
+        ok: false,
+        error: `${provider === "slack" ? "Slack" : "Telegram"} is not connected yet. Connect it in Connections first.`,
+      };
+    await setReportTo(session.uid, provider);
+  } catch {
+    return NOT_SAVED;
+  }
+  await audit(session.uid, "settings.report_to", { provider });
+  revalidatePath("/home/settings");
   revalidatePath("/home/connections");
   return { ok: true };
 }

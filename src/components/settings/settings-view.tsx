@@ -135,23 +135,36 @@ function NumberField({
   );
 }
 
+const formatRunCost = (usd: number) =>
+  usd === 0
+    ? "$0.00"
+    : usd < 0.01
+      ? `$${usd.toFixed(4)}`
+      : `$${usd.toFixed(2)}`;
+
 export function SettingsView({
   initial,
-  spentTodayUsd,
+  maxRunCostUsd,
   workspace,
   keys,
   triggers,
   connected,
+  reportTo,
+  reportConnected,
 }: {
   /** Null when the saved config could not be read. */
   initial: AgentConfig | null;
-  spentTodayUsd: number;
+  maxRunCostUsd: number;
   workspace: ReactNode;
   keys: ReactNode;
   /** Saved invocation triggers; null when none were saved yet. */
   triggers: string[] | null;
   /** Apps that are connected (their triggers can fire). */
   connected: string[];
+  /** The app that gets run reports; null when none was chosen. */
+  reportTo: string | null;
+  /** Report apps that are connected (only these can be chosen). */
+  reportConnected: string[];
 }) {
   const asked = useSearchParams().get("tab");
   const tab = TABS.find((t) => t.id === asked) ?? TABS[0];
@@ -214,13 +227,15 @@ export function SettingsView({
               <ConfigForm
                 tab={tab.id}
                 initial={initial}
-                spentTodayUsd={spentTodayUsd}
+                maxRunCostUsd={maxRunCostUsd}
               />
             )}
             <WorkflowPanel
               visible={tab.id === "workflow"}
               saved={triggers}
               connected={connected}
+              reportTo={reportTo}
+              reportConnected={reportConnected}
             />
           </div>
         </div>
@@ -233,11 +248,11 @@ export function SettingsView({
 function ConfigForm({
   tab,
   initial,
-  spentTodayUsd,
+  maxRunCostUsd,
 }: {
   tab: TabId;
   initial: AgentConfig;
-  spentTodayUsd: number;
+  maxRunCostUsd: number;
 }) {
   const [confirmMerge, setConfirmMerge] = useState(false);
   const [saved, setSaved] = useState(initial);
@@ -356,11 +371,11 @@ function ConfigForm({
             >
               Instructions
             </label>
-            <span className="text-xs tabular-nums text-ink/50">
+            <span className="text-xs tabular-nums text-ink">
               {config.instructions.length}/{MAX_INSTRUCTIONS}
             </span>
           </div>
-          <p className="mt-0.5 text-[13px] text-ink/60">
+          <p className="mt-0.5 text-[13px] text-ink">
             Extra details Rox should follow. No keys or passwords.
           </p>
           <textarea
@@ -376,12 +391,12 @@ function ConfigForm({
 
         <Group title="Budget">
           <Row
-            htmlFor="day-budget"
-            label="Max per day"
-            hint={`About $${spentTodayUsd.toFixed(2)} used today.`}
+            htmlFor="run-budget"
+            label="Max per run"
+            hint={`Max cost of a run: ${formatRunCost(maxRunCostUsd)}.`}
           >
             <NumberField
-              id="day-budget"
+              id="run-budget"
               before="$"
               after="USD"
               value={day}
@@ -425,7 +440,7 @@ function ConfigForm({
         <div className="flex items-center justify-end gap-4 pt-6">
           <p
             aria-live="polite"
-            className={`text-[13px] ${message?.ok === false ? "text-destructive" : "text-ink/60"}`}
+            className={`text-[13px] ${message?.ok === false ? "text-destructive" : "text-ink"}`}
           >
             {message?.text}
           </p>

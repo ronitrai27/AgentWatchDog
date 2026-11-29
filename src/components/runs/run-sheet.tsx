@@ -27,6 +27,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
 import {
   type KeyboardEvent,
@@ -196,6 +197,83 @@ function actorOf(e: RunEventView): { label: string; icon: ReactNode } {
   if (s === "triage" || s === "report")
     return { label: s[0].toUpperCase() + s.slice(1), icon: <SparklesIcon /> };
   return { label: "Check", icon: <TerminalIcon /> };
+}
+
+/** The logo of a model's maker, or null for a model Rox has no logo for. */
+function modelLogo(model: string | null): string | null {
+  if (!model) return null;
+  if (model.startsWith("claude")) return "/claude.svg";
+  if (model.startsWith("gemini")) return "/gemini.svg";
+  if (/^(gpt|o\d|chatgpt)/.test(model)) return "/openai-chatgpt.svg";
+  return null;
+}
+
+/** Events that only code writes, even inside an agent's step. */
+const CODE_KINDS = new Set(["typecheck", "answer.from_disk", "node.finished"]);
+
+/**
+ * The model behind an event, when a model really did it: an agent (the run's model), or the
+ * Decisions API (always gpt-6-luna). Null for code: the sandbox, checks, gates, the run itself.
+ */
+function modelOf(e: RunEventView, runModel: string | null): string | null {
+  const d = e.data ?? {};
+  if (e.kind === "model.call" && typeof d.model === "string") return d.model;
+  if (CODE_KINDS.has(e.kind)) return null;
+  const label = actorOf(e).label;
+  if (
+    e.kind === "decision" ||
+    label === "Decision model" ||
+    label.startsWith("Evidence")
+  )
+    return "gpt-6-luna";
+  // Plain "hunt" events are the hunt's own code; "hunt:<who>" ones are its agents.
+  if (e.step.startsWith("hunt:")) return runModel;
+  if (
+    ["Investigator", "Engineer", "Judge", "Reproducer", "Diagnoser"].includes(
+      label,
+    ) ||
+    e.kind === "model.reasoning" ||
+    e.kind === "tool.call"
+  )
+    return runModel;
+  return null;
+}
+
+/** A model's logo with its status in the corner, or the plain status dot for code. */
+function StatusMark({
+  e,
+  model,
+  status,
+}: {
+  e: RunEventView;
+  model: string | null;
+  status: string;
+}) {
+  const logo = modelLogo(modelOf(e, model));
+  if (!logo)
+    return (
+      <span
+        className={`size-1.5 shrink-0 translate-y-1.5 rounded-full ${status}`}
+      />
+    );
+  return (
+    <span
+      className="relative mt-px size-3.5 shrink-0"
+      title={modelOf(e, model) ?? undefined}
+    >
+      <Image
+        src={logo}
+        alt=""
+        width={14}
+        height={14}
+        unoptimized
+        className="size-3.5 object-contain"
+      />
+      <span
+        className={`absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-white ${status}`}
+      />
+    </span>
+  );
 }
 
 const DOT: Record<string, string> = {
@@ -478,7 +556,7 @@ function RunDetail({
   onStatus: (badge: HeaderBadge | null) => void;
 }) {
   const { run, events } = useRunStream(id);
-  const [tab, setTab] = useState<"steps" | "live">("steps");
+  const [tab, setTab] = useState<"steps" | "live">("live");
   // Percentage of the sheet height taken by the top summary card (null = natural height).
   const [summaryPct, setSummaryPct] = useState<number | null>(null);
   // Live events: every saved event of the run (run_events), replayed on open, then new ones as
@@ -641,8 +719,11 @@ function RunDetail({
           <Stat
             label="Cost"
             icon={<CoinsIcon className="size-3.5 text-ink/75" />}
-            value={money(run.costUsd)}
-            hint={run.dayBudgetUsd ? `of $${run.dayBudgetUsd}/day` : undefined}
+            value={
+              run.dayBudgetUsd
+                ? `${money(run.costUsd)} / $${run.dayBudgetUsd}`
+                : money(run.costUsd)
+            }
           />
           <Stat
             label="Duration"
@@ -766,19 +847,32 @@ function RunDetail({
                   : "This run saved no events."}
             </p>
           ) : tab === "live" ? (
-            <ol className="space-y-1 font-mono text-[11.5px]">
+            <ol className="space-y-1 font-sans text-[12px]">
               {liveGroups.map((group) =>
                 group.items.length === 1 ? (
-                  <LiveRow key={group.key} e={group.items[0]} />
+                  <LiveRow
+                    key={group.key}
+                    e={group.items[0]}
+                    model={run?.model ?? null}
+                  />
                 ) : (
-                  <LiveGroup key={group.key} group={group} />
+                  <LiveGroup
+                    key={group.key}
+                    group={group}
+                    model={run?.model ?? null}
+                  />
                 ),
               )}
             </ol>
           ) : (
             <ol className="relative">
               {visible.map((e, i) => (
-                <EventRow key={e.seq} e={e} last={i === visible.length - 1} />
+                <EventRow
+                  key={e.seq}
+                  e={e}
+                  last={i === visible.length - 1}
+                  model={run?.model ?? null}
+                />
               ))}
             </ol>
           )}
@@ -844,7 +938,13 @@ function groupStatusDot(items: RunEventView[]): string {
 }
 
 /** Consecutive live events from the same actor, collapsed by default with a chevron toggle. */
-function LiveGroup({ group }: { group: LiveEventGroup }) {
+function LiveGroup({
+  group,
+  model,
+}: {
+  group: LiveEventGroup;
+  model: string | null;
+}) {
   const [open, setOpen] = useState(false);
   const first = group.items[0];
   const last = group.items[group.items.length - 1];
@@ -856,9 +956,13 @@ function LiveGroup({ group }: { group: LiveEventGroup }) {
         aria-expanded={open}
         className="focusable flex w-full items-start gap-2 rounded-md px-1.5 py-1 text-left hover:bg-paper"
       >
-        <span className="shrink-0 text-ink/75">{preciseClock(first.at)}</span>
-        <span
-          className={`size-1.5 shrink-0 translate-y-1.5 rounded-full ${groupStatusDot(group.items)}`}
+        <span className="shrink-0 tabular-nums text-ink/75">
+          {preciseClock(first.at)}
+        </span>
+        <StatusMark
+          e={first}
+          model={model}
+          status={groupStatusDot(group.items)}
         />
         <span className="w-24 shrink-0 truncate font-sans font-semibold text-ink">
           {group.label}
@@ -881,7 +985,7 @@ function LiveGroup({ group }: { group: LiveEventGroup }) {
       {open && (
         <ol className="space-y-0.5 border-t border-ink/12 py-1 pl-3">
           {group.items.map((e) => (
-            <LiveRow key={e.seq} e={e} />
+            <LiveRow key={e.seq} e={e} model={model} />
           ))}
         </ol>
       )}
@@ -890,14 +994,18 @@ function LiveGroup({ group }: { group: LiveEventGroup }) {
 }
 
 /** One live event: when, which agent, what it did. */
-function LiveRow({ e }: { e: RunEventView }) {
+function LiveRow({ e, model }: { e: RunEventView; model: string | null }) {
   const actor = actorOf(e);
   const what = liveSummary(e);
   return (
     <li className="flex gap-2 rounded-md px-1.5 py-1 hover:bg-paper">
-      <span className="shrink-0 text-ink/75">{preciseClock(e.at)}</span>
-      <span
-        className={`size-1.5 shrink-0 translate-y-1.5 rounded-full ${e.status ? (DOT[e.status] ?? "bg-ink/40") : "bg-ink/35"}`}
+      <span className="shrink-0 tabular-nums text-ink/75">
+        {preciseClock(e.at)}
+      </span>
+      <StatusMark
+        e={e}
+        model={model}
+        status={e.status ? (DOT[e.status] ?? "bg-ink/40") : "bg-ink/35"}
       />
       <span className="w-24 shrink-0 truncate font-sans font-semibold text-ink">
         {actor.label}
@@ -911,8 +1019,17 @@ function LiveRow({ e }: { e: RunEventView }) {
   );
 }
 
-function EventRow({ e, last }: { e: RunEventView; last: boolean }) {
+function EventRow({
+  e,
+  last,
+  model,
+}: {
+  e: RunEventView;
+  last: boolean;
+  model: string | null;
+}) {
   const actor = actorOf(e);
+  const logo = modelLogo(modelOf(e, model));
   const compact = e.kind === "model.call" || e.kind === "tool.call";
   const d = e.data ?? {};
   const detail =
@@ -935,7 +1052,22 @@ function EventRow({ e, last }: { e: RunEventView; last: boolean }) {
       <span
         className={`relative z-10 mt-0.5 grid size-[19px] shrink-0 place-items-center rounded-full border border-ink/20 bg-white text-ink/80 [&_svg]:size-2.5 ${compact ? "scale-90 opacity-85" : ""}`}
       >
-        {e.status ? (
+        {logo ? (
+          <Image
+            src={logo}
+            alt=""
+            width={12}
+            height={12}
+            unoptimized
+            title={modelOf(e, model) ?? undefined}
+            className="size-3 object-contain"
+          />
+        ) : null}
+        {logo && e.status ? (
+          <span
+            className={`absolute -right-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-white ${DOT[e.status] ?? "bg-ink/40"}`}
+          />
+        ) : !logo && e.status ? (
           <span
             className={`size-2 rounded-full ${
               e.kind.startsWith("kill.") || e.kind === "run.killed"
@@ -943,7 +1075,7 @@ function EventRow({ e, last }: { e: RunEventView; last: boolean }) {
                 : (DOT[e.status] ?? "bg-ink/40")
             }`}
           />
-        ) : (
+        ) : logo ? null : (
           actor.icon
         )}
       </span>
@@ -961,7 +1093,7 @@ function EventRow({ e, last }: { e: RunEventView; last: boolean }) {
                   ? "Tool"
                   : actor.label}
             </span>
-            <span className={compact ? "font-mono text-[11px]" : ""}>
+            <span className={compact ? "text-[11px]" : ""}>
               {e.kind === "model.call"
                 ? String(d.model ?? "")
                 : e.title.slice(0, compact ? 90 : 200)}

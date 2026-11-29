@@ -21,6 +21,26 @@ export type StepError = {
   hint?: string;
 };
 
+/** One call a subagent made to an app's MCP server, as it streamed in. */
+export type SubStep = {
+  stepId: string;
+  name: string;
+  /** The call as one line: `search_issues query:"is:unresolved"`. */
+  title: string;
+  status: "running" | "done" | "error";
+  output?: string;
+  durationMs?: number | null;
+};
+
+/** A tool that ran a subagent (integration_query): which app, what it was asked, its own steps. */
+export type Subagent = {
+  source: string;
+  question: string;
+  steps: SubStep[];
+  /** The subagent's final answer, once the tool finished. */
+  answer?: string;
+};
+
 export type Step = {
   callId: string;
   name: string;
@@ -32,6 +52,7 @@ export type Step = {
   error?: StepError;
   durationMs?: number | null;
   at: string;
+  subagent?: Subagent;
 };
 
 export type Block =
@@ -253,6 +274,14 @@ export function buildTurns(state: ChatState): ChatTurn[] {
           status: "running",
           at: event.occurredAt,
         };
+        if (step.name === "integration_query") {
+          const input = (d.input ?? {}) as Record<string, unknown>;
+          step.subagent = {
+            source: str(input.source),
+            question: str(input.question),
+            steps: [],
+          };
+        }
         stepByCall.set(step.callId, step);
         // The plan tool shows itself as the plan, not as a step.
         if (step.name === "plan_update") break;
@@ -270,6 +299,41 @@ export function buildTurns(state: ChatState): ChatTurn[] {
         step.durationMs = event.durationMs;
         if (d.ok !== true && d.error && typeof d.error === "object")
           step.error = d.error as StepError;
+        if (step.subagent) {
+          // A step still "running" when the subagent ended was cut off with it.
+          for (const s of step.subagent.steps)
+            if (s.status === "running") s.status = "error";
+          try {
+            const parsed = JSON.parse(step.output) as { answer?: unknown };
+            if (typeof parsed.answer === "string")
+              step.subagent.answer = parsed.answer;
+          } catch {
+            // an error or a cut-off result has no answer
+          }
+        }
+        break;
+      }
+      case "subagent.step": {
+        const parent = stepByCall.get(str(d.parentCallId));
+        if (!parent) break;
+        parent.subagent ??= { source: str(d.source), question: "", steps: [] };
+        const id = str(d.stepId);
+        let sub = parent.subagent.steps.find((s) => s.stepId === id);
+        if (!sub) {
+          sub = {
+            stepId: id,
+            name: str(d.name),
+            title: str(d.title) || str(d.name),
+            status: "running",
+          };
+          parent.subagent.steps.push(sub);
+        }
+        if (d.phase === "finished") {
+          sub.status = d.ok === true ? "done" : "error";
+          sub.output = str(d.output);
+          sub.durationMs =
+            typeof d.durationMs === "number" ? d.durationMs : null;
+        }
         break;
       }
       case "plan.updated": {

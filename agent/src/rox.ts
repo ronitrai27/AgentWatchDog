@@ -60,6 +60,18 @@ export function createRox(deps: RoxDeps) {
   const spending = new Map<string, Set<Turn>>();
   const feed = new EventEmitter().setMaxListeners(0);
 
+  /** The subagent model from the setup guide. Any problem with it falls back to the main model. */
+  async function subagentModel(userId: string, outputCap: number) {
+    try {
+      const id = (await store.getSetup(userId))?.subagent;
+      return id
+        ? { model: await deps.models(userId, id, outputCap), modelId: id }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function execute(
     userId: string,
     sessionId: string,
@@ -85,14 +97,14 @@ export function createRox(deps: RoxDeps) {
         for (const t of mine) live += t.spentUsd + t.pendingUsd;
         return {
           config: now.config,
-          usd: now.config.dayBudgetUsd - now.spentTodayUsd - live,
+          usd: Math.max(1, now.config.dayBudgetUsd) - live,
         };
       };
       const { config, usd } = await left();
       if (usd < 0.01)
         throw new ModelUnavailable(
-          `The budget of $${config.dayBudgetUsd.toFixed(2)} for today is used up.`,
-          "Raise it in Settings > Agent, or wait until midnight UTC.",
+          `The budget of $${config.dayBudgetUsd.toFixed(2)} per run is used up.`,
+          "Raise it in Settings > Agent.",
         );
       // One answer may use at most a quarter of what is left, so a small budget still allows steps.
       const outputCap = Math.min(
@@ -111,6 +123,7 @@ export function createRox(deps: RoxDeps) {
         docker: deps.docker,
         model: await deps.models(userId, modelId, outputCap),
         modelId,
+        subagent: await subagentModel(userId, outputCap),
         outputCap,
         config,
         limits: {

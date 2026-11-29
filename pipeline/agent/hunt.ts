@@ -619,7 +619,43 @@ const verifyNode: HNode = async (state, rt) => {
         recursionLimit: 160,
       },
     );
-    const v = answerOf(res, VerifierAnswer);
+    let v = answerOf(res, VerifierAnswer);
+    // Fix 3: a verifier that did the work but stopped with plain text is asked once more, with
+    // everything it did so far, like the Investigator, Engineer and Reproducer.
+    if (!v) {
+      await emit(run, {
+        step: "hunt:verify",
+        kind: "answer.asked",
+        title:
+          "No answer: asked the verifier once more to call the answer tool",
+      });
+      const again = await verifier
+        .invoke(
+          {
+            messages: [
+              ...res.messages,
+              {
+                role: "user",
+                content:
+                  "You stopped without an answer. Call the answer tool now with your verdict on this candidate and what you found.",
+              },
+            ],
+          },
+          {
+            context: {
+              run,
+              step: "hunt:verify",
+              ws,
+              spend,
+              workspaces: testWorkspaces,
+            },
+            signal: rt.signal,
+            recursionLimit: 160,
+          },
+        )
+        .catch(() => null);
+      v = again ? answerOf(again, VerifierAnswer) : null;
+    }
     if (!v) throw new Error("the verifier ended without a structured answer");
     const record = await decide(c, v, ws, testWorkspaces);
     await emit(run, {

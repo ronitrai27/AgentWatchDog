@@ -40,6 +40,7 @@ import { type ReportTarget, sendRunNote } from "../agent/notify";
 import { commitFiles, filesFrom, openPullRequest } from "../agent/publish";
 import { type FixResult, runFix } from "../agent/run";
 import { serviceGates } from "../agent/service-gates";
+import { BudgetError } from "../agent/spend";
 import { Workspace } from "../agent/workspace";
 import {
   type CheckResult,
@@ -276,7 +277,7 @@ export async function labCheck(
  */
 export async function labNote(
   input: Pick<LabInput, "run" | "repo" | "pr"> & { report: ReportTarget },
-  kind: "checked" | "crashed" | "aborted" | "timed_out",
+  kind: "checked" | "crashed" | "aborted" | "timed_out" | "budget_killed",
   results: CheckResult[],
   reason: string | null,
 ): Promise<void> {
@@ -286,41 +287,48 @@ export async function labNote(
   );
   const passed = results.filter((r) => r.status === "pass").length;
   const lines =
-    kind === "timed_out"
+    kind === "budget_killed"
       ? [
-          `The run passed its time limit and was stopped: ${reason ?? ""}`,
-          "Its sandbox was destroyed. No pull request was opened. Raise Max time per run in Settings > Agent if runs need longer.",
+          `The run was killed because its cost exceeded the limit: ${reason ?? "cost went above $1.00 USD"}`,
+          "Its sandbox was destroyed at once and no pull request was opened.",
         ]
-      : kind === "aborted"
+      : kind === "timed_out"
         ? [
-            `The run was stopped by hand: ${reason ?? "no reason given"}`,
-            "Its sandbox was destroyed. No pull request was opened.",
+            `The run passed its time limit and was stopped: ${reason ?? ""}`,
+            "Its sandbox was destroyed. No pull request was opened. Raise Max time per run in Settings > Agent if runs need longer.",
           ]
-        : kind === "crashed"
+        : kind === "aborted"
           ? [
-              `Rox hit a problem of its own (not in your code) and stopped: ${reason ?? "unknown error"}`,
-              `${passed} checks had passed before it stopped. No pull request was opened.`,
+              `The run was stopped by hand: ${reason ?? "no reason given"}`,
+              "Its sandbox was destroyed. No pull request was opened.",
             ]
-          : [
-              reason
-                ? `The dependencies could not be installed, so Rox could not run the code: ${reason}`
-                : "Tests and the type checker pass, so there is no bug for Rox to fix. No pull request was opened.",
-              `${passed} of ${results.length} checks passed.`,
-              ...failed.map(
-                (r) =>
-                  `${r.title}: ${r.status}, ${r.summary.replace(/\s+/g, " ").slice(0, 180)}`,
-              ),
-            ];
+          : kind === "crashed"
+            ? [
+                `Rox hit a problem of its own (not in your code) and stopped: ${reason ?? "unknown error"}`,
+                `${passed} checks had passed before it stopped. No pull request was opened.`,
+              ]
+            : [
+                reason
+                  ? `The dependencies could not be installed, so Rox could not run the code: ${reason}`
+                  : "Tests and the type checker pass, so there is no bug for Rox to fix. No pull request was opened.",
+                `${passed} of ${results.length} checks passed.`,
+                ...failed.map(
+                  (r) =>
+                    `${r.title}: ${r.status}, ${r.summary.replace(/\s+/g, " ").slice(0, 180)}`,
+                ),
+              ];
   await sendRunNote(input.report, {
     run: input.run,
     headline:
-      kind === "timed_out"
-        ? `Rox run on ${where} hit its time limit`
-        : kind === "aborted"
-          ? `Rox run on ${where} was aborted`
-          : kind === "crashed"
-            ? `Rox stopped on ${where}: an error of its own`
-            : `Rox checked ${where}: nothing for it to fix`,
+      kind === "budget_killed"
+        ? `Rox killed run on ${where}: cost exceeded $1.00 USD`
+        : kind === "timed_out"
+          ? `Rox run on ${where} hit its time limit`
+          : kind === "aborted"
+            ? `Rox run on ${where} was aborted`
+            : kind === "crashed"
+              ? `Rox stopped on ${where}: an error of its own`
+              : `Rox checked ${where}: nothing for it to fix`,
     lines,
     link: input.pr
       ? `https://github.com/${input.repo}/pull/${input.pr}`
@@ -471,7 +479,9 @@ export async function labFix(input: FixInput): Promise<FixResult> {
       title: input.caseId
         ? `Seeded bug ${input.caseId}`
         : input.incident
-          ? "Reproducing and fixing the Sentry error"
+          ? input.incident.source === "betterstack"
+            ? "Investigating the Better Stack outage"
+            : "Reproducing and fixing the Sentry error"
           : "Fixing the failures",
       status: "running",
       attempt: attempt(),
@@ -570,34 +580,41 @@ export async function labFix(input: FixInput): Promise<FixResult> {
         : "";
     const { settings } = input;
     const models = await runModels(settings.userId, settings.modelId);
-    const result = await kit.runFix(
-      { run, workspaces, change, incident: input.incident ?? null },
-      { workspace, fresh },
-      {
-        checkpointer: await kit.checkpoints(),
-        signal,
-        publish,
-        report: input.report,
-        repo,
-        models,
-        leftUsd: await dayLeftUsd(settings.userId),
-        // ROX_LAB_LLM_ONLY=1 on the worker: a seeded-bug run skips k6, Schemathesis, Toxiproxy and
-        // the performance check, so a lab run measures the agents and the routing alone.
-        services:
-          input.caseId && process.env.ROX_LAB_LLM_ONLY === "1"
-            ? undefined
-            : ({ copy, attempt }) =>
-                kit.serviceGates({
-                  run,
-                  repo,
-                  attempt,
-                  copy,
-                  source,
-                  signal,
-                  decide: models.decide,
-                }),
-      },
-    );
+    let result: FixResult;
+    try {
+      result = await kit.runFix(
+        { run, workspaces, change, incident: input.incident ?? null },
+        { workspace, fresh },
+        {
+          checkpointer: await kit.checkpoints(),
+          signal,
+          publish,
+          report: input.report,
+          repo,
+          models,
+          leftUsd: await dayLeftUsd(settings.userId),
+          // ROX_LAB_LLM_ONLY=1 on the worker: a seeded-bug run skips k6, Schemathesis, Toxiproxy and
+          // the performance check, so a lab run measures the agents and the routing alone.
+          services:
+            input.caseId && process.env.ROX_LAB_LLM_ONLY === "1"
+              ? undefined
+              : ({ copy, attempt }) =>
+                  kit.serviceGates({
+                    run,
+                    repo,
+                    attempt,
+                    copy,
+                    source,
+                    signal,
+                    decide: models.decide,
+                  }),
+        },
+      );
+    } catch (error) {
+      if (error instanceof BudgetError)
+        throw ApplicationFailure.nonRetryable(error.message, "BudgetError");
+      throw error;
+    }
     // Merge PR (Settings > Agent): Rox merges its own verified fix, then says so. Code decides
     // this from the user's setting; no model can ask for it.
     if (
@@ -781,6 +798,8 @@ const soft = async <T>(
     return await work();
   } catch (e) {
     if (Context.current().cancellationSignal.aborted) throw e;
+    if (e instanceof BudgetError)
+      throw ApplicationFailure.nonRetryable(e.message, "BudgetError");
     await emit(run, {
       step: "agent2",
       kind: "agent2.failed",

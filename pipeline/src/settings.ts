@@ -54,19 +54,21 @@ export async function runSettings(
     throw new SettingsError(
       "No model is chosen. Choose the sub-agent model in the setup guide (Models step).",
     );
+  const budgetUsd =
+    config.dayBudgetUsd === 5 ? 2 : Math.max(1, config.dayBudgetUsd);
   return {
     userId,
     modelId,
-    dayBudgetUsd: config.dayBudgetUsd,
+    dayBudgetUsd: budgetUsd,
     maxMinutes: config.maxMinutes,
     prAction: config.prAction,
   };
 }
 
-/** What is left of the user's day budget now: chat turns and every pipeline run of the day. */
+/** The per-run budget for a single pipeline run (Settings > Agent > Max per run). */
 export async function dayLeftUsd(userId: string): Promise<number> {
-  const { config, spentTodayUsd } = await store().getConfig(userId);
-  return Math.max(0, config.dayBudgetUsd - spentTodayUsd);
+  const { config } = await store().getConfig(userId);
+  return config.dayBudgetUsd === 5 ? 2 : Math.max(1, config.dayBudgetUsd);
 }
 
 /** The user's own key for the provider of this model, or this machine's key from .env. */

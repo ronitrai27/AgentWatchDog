@@ -6,6 +6,7 @@ import {
   CheckCircle2Icon,
 } from "lucide-react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { BetterStackConnection } from "@/lib/betterstack-connection";
 import type {
@@ -16,6 +17,7 @@ import type { SentryConnection } from "@/lib/sentry-connection";
 import { BetterStackDialog } from "./betterstack-dialog";
 import { SentryDialog } from "./sentry-dialog";
 import { SLACK_CAPABILITIES, SlackDialog } from "./slack-dialog";
+import { TelegramDialog } from "./telegram-dialog";
 
 type Category = "Observability" | "Deploys & Cloud" | "Workflow";
 
@@ -218,36 +220,68 @@ function ConnectorTile({
 export function ConnectionsView({
   repo: _repo,
   slack,
+  telegram,
   sentry,
   betterstack,
+  vercel,
+  vercelNotice,
   reportTo: _reportTo,
 }: {
   repo: string | null;
   slack: ReportConnection | null;
+  telegram: ReportConnection | null;
   sentry: SentryConnection | null;
   betterstack: BetterStackConnection | null;
+  /** Vercel signs in with OAuth (no .env token): connected when Rox holds its tokens. */
+  vercel: { connected: boolean; ready: boolean; error: string | null };
+  /** The result of a Vercel sign-in that just came back, from the URL. */
+  vercelNotice: { ok: boolean; text: string } | null;
   reportTo: ReportProvider | null;
 }) {
+  const router = useRouter();
   const [slackOpen, setSlackOpen] = useState(false);
+  const [telegramOpen, setTelegramOpen] = useState(false);
   const [sentryOpen, setSentryOpen] = useState(false);
   const [betterstackOpen, setBetterstackOpen] = useState(false);
   // Every state comes from the server. GitHub is connected: the user signed in with it.
   const enabled: Record<string, boolean> = {
     github: true,
     slack: slack !== null,
+    telegram: telegram !== null,
     sentry: sentry !== null,
     betterstack: betterstack !== null,
+    vercel: vercel.connected,
+  };
+
+  // Vercel: Connect goes through Vercel's own sign-in; Connected offers to forget the tokens.
+  const toggleVercel = async () => {
+    if (!vercel.connected) {
+      window.location.href = "/api/connections/vercel/start";
+      return;
+    }
+    if (
+      !window.confirm(
+        "Disconnect Vercel? Rox will stop reading your deployments and logs.",
+      )
+    )
+      return;
+    await fetch("/api/connections/vercel", { method: "DELETE" });
+    router.refresh();
   };
 
   // Only apps with a real connect flow open a dialog; the rest have nothing to connect yet.
   const toggle = (id: string) =>
     id === "slack"
       ? setSlackOpen(true)
-      : id === "sentry"
-        ? setSentryOpen(true)
-        : id === "betterstack"
-          ? setBetterstackOpen(true)
-          : undefined;
+      : id === "telegram"
+        ? setTelegramOpen(true)
+        : id === "sentry"
+          ? setSentryOpen(true)
+          : id === "betterstack"
+            ? setBetterstackOpen(true)
+            : id === "vercel"
+              ? void toggleVercel()
+              : undefined;
 
   const _activeCount = Object.values(enabled).filter(Boolean).length;
 
@@ -268,6 +302,19 @@ export function ConnectionsView({
       </div>
 
       <div className="w-full flex-1 px-6 py-8 sm:px-12">
+        {(vercelNotice ||
+          (!vercel.connected && !vercel.ready && vercel.error)) && (
+          <p
+            role={vercelNotice?.ok ? "status" : "alert"}
+            className={`mb-4 rounded-sm border px-4 py-2.5 text-[13px] ${
+              vercelNotice?.ok
+                ? "border-green-800/30 bg-white text-ink"
+                : "border-destructive/30 bg-destructive/5 text-destructive"
+            }`}
+          >
+            Vercel: {vercelNotice?.text ?? vercel.error}
+          </p>
+        )}
         <div className="mt-3 mb-10 grid gap-4 lg:grid-cols-2">
           {/* Collection 1: Incident triggers */}
           <div className="flex items-center justify-between gap-6 overflow-hidden rounded-sm border border-ink/20 bg-white p-6">
@@ -459,6 +506,12 @@ export function ConnectionsView({
 
       {slackOpen && (
         <SlackDialog connection={slack} onClose={() => setSlackOpen(false)} />
+      )}
+      {telegramOpen && (
+        <TelegramDialog
+          connection={telegram}
+          onClose={() => setTelegramOpen(false)}
+        />
       )}
       {sentryOpen && (
         <SentryDialog

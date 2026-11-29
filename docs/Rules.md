@@ -302,3 +302,14 @@ U8. A confirmed security finding becomes a fix: its test becomes the failing tes
 Build order: U0 → U1 → U2 → U5 → U3 → U6 → U7 → U4 → U8.
 
 One decision for you: U0 currently stops only when the PR touches another language. A JS/TS repo with a few Python helper scripts still gets checked, as long as the PR doesn't change them. Or should any non-JS/TS source anywhere in the repo stop Rox? I'd keep it to the PR, otherwise many real JS repos would be refused.
+
+=============================================================================
+
+How I (Claude Code) pick the right tool, and how Rox can copy it
+
+I have hundreds of tools in this session. Vercel's MCP server alone has 200+. I don't see all of them at once:
+
+I see names first and load the details later. Most of my tools are listed by name only. I load a tool's full input schema only when I'm about to use it.
+Descriptions decide the choice. Good descriptions say what a tool does, when to use it and when not to.
+Each server tells me how to use it. Vercel's MCP server, for example, says to start with get_runtime_errors for production errors and never to guess IDs.
+Code enforces the limits, not the prompt. Permission modes block risky tool calls no matter what the model wants.

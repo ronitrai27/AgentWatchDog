@@ -34,6 +34,8 @@ export type Turn = ToolServices & {
   /** The model the user chose, already connected with their key. */
   model: BaseChatModel;
   modelId: string;
+  /** The subagent model chosen in the setup guide, connected with its key. Null: use `model`. */
+  subagent?: { model: BaseChatModel; modelId: string } | null;
   /** The longest answer the model was told it may give, in tokens. */
   outputCap: number;
   config: Pick<AgentConfig, "tone" | "instructions">;

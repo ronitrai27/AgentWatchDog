@@ -265,20 +265,20 @@ export const engineer = createAgent({
   contextSchema: AgentContext,
   checkpointer: false,
   middleware: [
-    ...rails(1200, 12),
+    ...rails(2500, 16),
     toolCallLimitMiddleware({
       toolName: "edit_file",
-      runLimit: 14,
+      runLimit: 18,
       exitBehavior: "continue",
     }),
     toolCallLimitMiddleware({
       toolName: "run_tests",
-      runLimit: 4,
+      runLimit: 6,
       exitBehavior: "continue",
     }),
     toolCallLimitMiddleware({
       toolName: "run_typecheck",
-      runLimit: 6,
+      runLimit: 8,
       exitBehavior: "continue",
     }),
   ],
@@ -291,7 +291,9 @@ How to work:
 3. Run the failing tests, and run_typecheck. If either still fails, read the message and think again.
 4. Answer "fixed" only after the tests passed AND run_typecheck said "No type errors." (code checks this again; a "fixed" with type errors left is thrown away). Answer "give_up" when the cause seems to be somewhere you may not change.
 
-Every file listed with type errors must be fixed, not only the ones the diagnosis names. When files changed in the PR are listed, errors in these files are part of this job, never pre-existing.
+Every file listed with type errors must be fixed, not only the ones the diagnosis names.
+
+When you are told what the pull request is for, keep that purpose: prefer a fix that makes the new behaviour work over removing it. If you must undo part of it, say so in your summary. When files changed in the PR are listed, errors in these files are part of this job, never pre-existing.
 
 Rules (checked by code, a break means the fix is thrown away):
 - Never change tests, configuration, dependencies, CI, migrations or auth code.
