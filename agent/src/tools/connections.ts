@@ -150,15 +150,15 @@ export const connectionsList = defineTool({
           connectAt: "/home/connections",
         };
 
-    // Telegram reports are not built: it appears only when a saved row says the user connected it.
-    const telegram: Connection[] = saved.some((c) => c.provider === "telegram")
+    // Telegram: it appears once the user linked a chat (Connections > Telegram).
+    const tg = saved.find((c) => c.provider === "telegram");
+    const telegram: Connection[] = tg
       ? [
           {
             id: "telegram",
             name: "Telegram",
-            status: "error",
-            detail:
-              "Saved as connected, but Telegram reports are not built yet, so nothing is sent.",
+            status: "connected",
+            detail: `Run reports can go to the Telegram chat ${tg.channelName ?? tg.channelId}${reportTo === "telegram" ? " (chosen for reports)" : " (not chosen for reports; Slack or none is)"}.`,
             canBeConnectedNow: false,
           },
         ]

@@ -84,6 +84,20 @@ export async function setRunOutcome(
   );
 }
 
+/** The pull request a run is about (number and title), or null for runs without one. */
+export async function runPullRequest(
+  run: string,
+): Promise<{ number: number; title: string } | null> {
+  const { rows } = await db().query<{
+    pr_number: number | null;
+    title: string | null;
+  }>("SELECT pr_number, title FROM runs WHERE run_id = $1", [run]);
+  const r = rows[0];
+  return r?.pr_number != null && r.title
+    ? { number: r.pr_number, title: r.title }
+    : null;
+}
+
 /** Rox merged its own pull request (Merge PR in Settings > Agent). */
 export async function markMerged(run: string) {
   await db().query("UPDATE runs SET pr_merged_at = now() WHERE run_id = $1", [

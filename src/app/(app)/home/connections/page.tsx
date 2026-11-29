@@ -21,6 +21,9 @@ export default async function ConnectionsPage() {
     <ConnectionsView
       repo={setup?.repo ?? null}
       slack={reports?.connections.find((c) => c.provider === "slack") ?? null}
+      telegram={
+        reports?.connections.find((c) => c.provider === "telegram") ?? null
+      }
       sentry={sentry}
       betterstack={betterstack}
       reportTo={reports?.reportTo ?? null}

@@ -4,7 +4,10 @@ import { ArrowLeftRightIcon, CheckIcon } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
-import { saveTriggerSelection } from "@/app/(app)/home/actions";
+import {
+  chooseReportChannel,
+  saveTriggerSelection,
+} from "@/app/(app)/home/actions";
 import { Select } from "@/components/setup/select";
 import { TRIGGER_PROVIDERS, type TriggerProvider } from "@/lib/triggers";
 
@@ -63,14 +66,41 @@ export function WorkflowPanel({
   visible,
   saved,
   connected,
+  reportTo,
+  reportConnected,
 }: {
   visible: boolean;
+  /** The app that gets run reports; null when none was chosen yet. */
+  reportTo: string | null;
+  /** Report apps that are connected; only these can be chosen. */
+  reportConnected: string[];
   /** The triggers saved for this user; null when none were saved yet (defaults apply). */
   saved: string[] | null;
   /** Apps that are connected. The others show a Connect button instead of their triggers. */
   connected: string[];
 }) {
-  const [channel, setChannel] = useState<ReportChannel>("slack");
+  const [channel, setChannel] = useState<ReportChannel>(
+    reportTo === "telegram" ? "telegram" : "slack",
+  );
+  const [channelNote, setChannelNote] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  // Saved on the server; only a connected app is accepted there, and the select goes back if not.
+  const chooseChannel = (next: ReportChannel) => {
+    const before = channel;
+    setChannel(next);
+    setChannelNote(null);
+    void chooseReportChannel(next).then((r) => {
+      if (r.ok) {
+        const name = next === "slack" ? "Slack" : "Telegram";
+        setChannelNote({ ok: true, text: `Run reports now go to ${name}.` });
+      } else {
+        setChannel(before);
+        setChannelNote({ ok: false, text: r.error });
+      }
+    });
+  };
   const [selected, setSelected] = useState<Record<string, boolean>>(() => {
     const initial: Record<string, boolean> = {};
     for (const provider of TRIGGER_PROVIDERS) {
@@ -125,7 +155,11 @@ export function WorkflowPanel({
           options={REPORT_CHANNELS.map((c) => ({
             value: c.value,
             label: c.label,
-            ...("badge" in c ? { badge: c.badge } : {}),
+            ...(!reportConnected.includes(c.value)
+              ? { badge: "Not connected" }
+              : "badge" in c
+                ? { badge: c.badge }
+                : {}),
             icon: (
               <Image
                 src={c.src}
@@ -141,9 +175,27 @@ export function WorkflowPanel({
               />
             ),
           }))}
-          onChange={(v) => setChannel(v as ReportChannel)}
+          onChange={(v) => chooseChannel(v as ReportChannel)}
           placeholder="Choose a channel"
         />
+        {channelNote && (
+          <p
+            className={`text-[12.5px] sm:col-start-2 ${channelNote.ok ? "text-[#2f7d4f]" : "text-red-800"}`}
+          >
+            {channelNote.text}
+            {!channelNote.ok && (
+              <>
+                {" "}
+                <Link
+                  href="/home/connections"
+                  className="font-medium underline underline-offset-2"
+                >
+                  Open Connections
+                </Link>
+              </>
+            )}
+          </p>
+        )}
       </div>
 
       <section className="pt-8">

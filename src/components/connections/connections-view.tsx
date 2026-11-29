@@ -16,6 +16,7 @@ import type { SentryConnection } from "@/lib/sentry-connection";
 import { BetterStackDialog } from "./betterstack-dialog";
 import { SentryDialog } from "./sentry-dialog";
 import { SLACK_CAPABILITIES, SlackDialog } from "./slack-dialog";
+import { TelegramDialog } from "./telegram-dialog";
 
 type Category = "Observability" | "Deploys & Cloud" | "Workflow";
 
@@ -218,23 +219,27 @@ function ConnectorTile({
 export function ConnectionsView({
   repo: _repo,
   slack,
+  telegram,
   sentry,
   betterstack,
   reportTo: _reportTo,
 }: {
   repo: string | null;
   slack: ReportConnection | null;
+  telegram: ReportConnection | null;
   sentry: SentryConnection | null;
   betterstack: BetterStackConnection | null;
   reportTo: ReportProvider | null;
 }) {
   const [slackOpen, setSlackOpen] = useState(false);
+  const [telegramOpen, setTelegramOpen] = useState(false);
   const [sentryOpen, setSentryOpen] = useState(false);
   const [betterstackOpen, setBetterstackOpen] = useState(false);
   // Every state comes from the server. GitHub is connected: the user signed in with it.
   const enabled: Record<string, boolean> = {
     github: true,
     slack: slack !== null,
+    telegram: telegram !== null,
     sentry: sentry !== null,
     betterstack: betterstack !== null,
   };
@@ -243,11 +248,13 @@ export function ConnectionsView({
   const toggle = (id: string) =>
     id === "slack"
       ? setSlackOpen(true)
-      : id === "sentry"
-        ? setSentryOpen(true)
-        : id === "betterstack"
-          ? setBetterstackOpen(true)
-          : undefined;
+      : id === "telegram"
+        ? setTelegramOpen(true)
+        : id === "sentry"
+          ? setSentryOpen(true)
+          : id === "betterstack"
+            ? setBetterstackOpen(true)
+            : undefined;
 
   const _activeCount = Object.values(enabled).filter(Boolean).length;
 
@@ -459,6 +466,12 @@ export function ConnectionsView({
 
       {slackOpen && (
         <SlackDialog connection={slack} onClose={() => setSlackOpen(false)} />
+      )}
+      {telegramOpen && (
+        <TelegramDialog
+          connection={telegram}
+          onClose={() => setTelegramOpen(false)}
+        />
       )}
       {sentryOpen && (
         <SentryDialog

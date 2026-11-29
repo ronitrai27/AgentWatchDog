@@ -142,6 +142,8 @@ export function SettingsView({
   keys,
   triggers,
   connected,
+  reportTo,
+  reportConnected,
 }: {
   /** Null when the saved config could not be read. */
   initial: AgentConfig | null;
@@ -152,6 +154,10 @@ export function SettingsView({
   triggers: string[] | null;
   /** Apps that are connected (their triggers can fire). */
   connected: string[];
+  /** The app that gets run reports; null when none was chosen. */
+  reportTo: string | null;
+  /** Report apps that are connected (only these can be chosen). */
+  reportConnected: string[];
 }) {
   const asked = useSearchParams().get("tab");
   const tab = TABS.find((t) => t.id === asked) ?? TABS[0];
@@ -221,6 +227,8 @@ export function SettingsView({
               visible={tab.id === "workflow"}
               saved={triggers}
               connected={connected}
+              reportTo={reportTo}
+              reportConnected={reportConnected}
             />
           </div>
         </div>

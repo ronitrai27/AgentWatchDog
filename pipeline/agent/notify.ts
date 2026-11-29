@@ -7,6 +7,11 @@ import {
   type FixReportStatus,
   slackFromEnv,
 } from "../../agent/src/integrations/slack";
+import {
+  telegramFromEnv,
+  telegramPrLink,
+  escapeTelegramHtml as tg,
+} from "../../agent/src/integrations/telegram";
 import { emit, readEvents } from "../src/events";
 
 export type ReportTarget = {
@@ -62,8 +67,47 @@ const SENDERS: Record<ReportTarget["to"], Sender> = {
     });
     return `${sent.channel}/${sent.ts}`;
   },
-  async telegram() {
-    throw new Error("Telegram reports are not built yet");
+  async telegram(target, r) {
+    const telegram = telegramFromEnv();
+    if (!telegram) throw new Error("TELEGRAM_BOT_TOKEN is not set");
+    const headline =
+      r.status === "pr_opened"
+        ? "✅ Rox opened a verified fix"
+        : r.status === "escalated"
+          ? "⚠️ Rox fixed it, but the pull request could not be opened"
+          : "🛑 Rox stopped without a fix";
+    const pr = telegramPrLink(
+      r.prUrl,
+      r.prNumber ? `Pull request #${r.prNumber}` : "Open the pull request",
+    );
+    const html = [
+      `<b>${tg(headline)}</b>`,
+      `<b>Repo:</b> ${tg(r.repo)}`,
+      "",
+      tg(r.summary.slice(0, 1500)),
+      "",
+      `<b>Root cause:</b> ${tg(r.rootCause.slice(0, 800))}`,
+      r.failing.length ? `<b>Failing:</b> ${tg(r.failing.join("; "))}` : "",
+      r.checksPassed.length
+        ? `<b>Checks passed:</b> ${tg(r.checksPassed.join(", "))}`
+        : "",
+      r.security?.length
+        ? `<b>Security findings in this change:</b>\n${r.security.map((x) => `• ${tg(x)}`).join("\n")}`
+        : "",
+      r.injections.length
+        ? `<b>Warning:</b> the change contains text aimed at AI agents (${tg(r.injections.join(", "))}); it was ignored.`
+        : "",
+      pr,
+    ]
+      .filter((line, i, all) => line !== "" || (all[i - 1] ?? "") !== "")
+      .join("\n")
+      .trim();
+    const sent = await telegram.sendMessage({
+      chatId: target.channel,
+      html,
+      signal: AbortSignal.timeout(15_000),
+    });
+    return `${sent.chatId}/${sent.messageId}`;
   },
 };
 
@@ -87,7 +131,7 @@ export async function sendReport(
     await emit(report.run, {
       step: "report",
       kind: marker,
-      title: `Report sent to ${target.to}${target.channelName ? ` #${target.channelName}` : ""}`,
+      title: `Report sent to ${target.to}${target.channelName ? ` ${target.to === "slack" ? "#" : ""}${target.channelName}` : ""}`,
       status: "pass",
       ms: Date.now() - t0,
       data: { to: target.to, channel: target.channel, message: where },
@@ -132,6 +176,23 @@ export async function sendRunNote(
       injections: [],
     },
     async (t) => {
+      if (t.to === "telegram") {
+        const telegram = telegramFromEnv();
+        if (!telegram) throw new Error("TELEGRAM_BOT_TOKEN is not set");
+        const link = telegramPrLink(note.link, "Open the pull request");
+        const sent = await telegram.sendMessage({
+          chatId: t.channel,
+          html: [
+            `<b>${tg(note.headline.slice(0, 200))}</b>`,
+            ...note.lines.map((l) => `• ${tg(l)}`),
+            link,
+          ]
+            .filter(Boolean)
+            .join("\n"),
+          signal: AbortSignal.timeout(15_000),
+        });
+        return `${sent.chatId}/${sent.messageId}`;
+      }
       if (t.to !== "slack")
         throw new Error(`${t.to} reports are not built yet`);
       const slack = slackFromEnv();

@@ -1,7 +1,12 @@
-// The apps Rox sends its final report to (Slack now, Telegram later). The tokens live in .env on
+// The apps Rox sends its final report to (Slack and Telegram). The tokens live in .env on
 // the server and never reach the browser: a connection row only records that the user connected
 // the app and which channel gets the report. user_setup.report_to picks the app.
 import { slackFromEnv } from "@agent/integrations/slack";
+import {
+  type TelegramChat,
+  telegramFromEnv,
+  telegramLinkCode,
+} from "@agent/integrations/telegram";
 import { withUser } from "./db";
 
 export type ReportProvider = "slack" | "telegram";
@@ -86,6 +91,80 @@ export async function checkSlack(): Promise<SlackCheck> {
       error: `Slack refused the bot token: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+}
+
+export type TelegramCheck = {
+  /** getMe answered: the token works. */
+  ready: boolean;
+  /** The bot's @username, for the Start link. */
+  botUser: string | null;
+  error: string | null;
+};
+
+/** Checks TELEGRAM_BOT_TOKEN against Telegram itself. Never returns the token. */
+export async function checkTelegram(): Promise<TelegramCheck> {
+  const client = telegramFromEnv();
+  if (!client)
+    return {
+      ready: false,
+      botUser: null,
+      error: "TELEGRAM_BOT_TOKEN is not set in .env.",
+    };
+  try {
+    const me = await client.getMe(AbortSignal.timeout(8000));
+    return { ready: true, botUser: me.username, error: null };
+  } catch (error) {
+    return {
+      ready: false,
+      botUser: null,
+      error: `Telegram refused the bot token: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+/** The Start link that ties a Telegram chat to this user. */
+export function telegramStartLink(userId: string, botUser: string): string {
+  return `https://t.me/${botUser}?start=${telegramLinkCode(userId)}`;
+}
+
+/**
+ * The chat that pressed Start with this user's link, read from Telegram itself (never from the
+ * browser). The newest one wins. Null when no chat has done it yet.
+ */
+export async function findLinkedTelegramChat(
+  userId: string,
+): Promise<TelegramChat | null> {
+  const client = telegramFromEnv();
+  if (!client) throw new Error("TELEGRAM_BOT_TOKEN is not set in .env.");
+  const code = telegramLinkCode(userId);
+  const starts = await client.startMessages(AbortSignal.timeout(8000));
+  const mine = starts
+    .filter((m) => m.payload === code)
+    .sort((a, b) => b.date - a.date);
+  return mine[0]?.chat ?? null;
+}
+
+/** Saves the Telegram chat and, when no app was chosen yet, sends reports to Telegram. */
+export async function saveTelegramConnection(
+  userId: string,
+  c: { botUser: string | null; chatId: string; chatName: string },
+) {
+  await withUser(userId, async (client) => {
+    await client.query(
+      `INSERT INTO report_connections
+         (user_id, provider, workspace, workspace_id, bot_user, channel_id, channel_name)
+       VALUES ($1, 'telegram', NULL, NULL, $2, $3, $4)
+       ON CONFLICT (user_id, provider) DO UPDATE
+         SET bot_user = EXCLUDED.bot_user, channel_id = EXCLUDED.channel_id,
+             channel_name = EXCLUDED.channel_name, connected_at = now()`,
+      [userId, c.botUser, c.chatId, c.chatName],
+    );
+    await client.query(
+      `INSERT INTO user_setup (user_id, report_to) VALUES ($1, 'telegram')
+       ON CONFLICT (user_id) DO UPDATE SET report_to = coalesce(user_setup.report_to, 'telegram')`,
+      [userId],
+    );
+  });
 }
 
 type Row = {
