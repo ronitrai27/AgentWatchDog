@@ -35,7 +35,7 @@ export const PR_ACTIONS = ["open_pr", "merge_pr"] as const;
 export type PrAction = (typeof PR_ACTIONS)[number];
 
 export type AgentConfig = {
-  /** The most all runs of one day (UTC) may cost together, in US dollars. */
+  /** The most one run may cost, in US dollars (stored in day_budget_usd). */
   dayBudgetUsd: number;
   maxMinutes: number;
   tone: Tone;
@@ -46,7 +46,7 @@ export type AgentConfig = {
 };
 
 export const DEFAULT_CONFIG: AgentConfig = {
-  dayBudgetUsd: 5,
+  dayBudgetUsd: 2,
   maxMinutes: 20,
   tone: "strict",
   instructions: "",
@@ -71,7 +71,7 @@ export const CONFIG_COLUMNS =
 export const toConfig = (row: ConfigRow | undefined): AgentConfig =>
   row
     ? {
-        dayBudgetUsd: Number(row.day_budget_usd),
+        dayBudgetUsd: Math.max(1, Number(row.day_budget_usd)),
         maxMinutes: row.max_minutes,
         tone: row.tone,
         instructions: row.instructions,
@@ -79,6 +79,9 @@ export const toConfig = (row: ConfigRow | undefined): AgentConfig =>
         prAction: row.pr_action,
       }
     : DEFAULT_CONFIG;
+
+/** Highest cost of any single pipeline run by this user. */
+export const MAX_RUN_COST_SQL = `SELECT coalesce(max(cost_usd), 0) AS usd FROM runs WHERE user_id = $1`;
 
 /** What this user's pipeline runs cost since midnight UTC (their cost is written as they run). */
 export const RUNS_TODAY_SQL = `SELECT coalesce(sum(cost_usd), 0) AS usd FROM runs
@@ -96,8 +99,8 @@ export type TodayRow = { model: string; input: string; output: string };
 export function configProblem(c: AgentConfig): string | null {
   const between = (n: number, min: number, max: number) =>
     Number.isFinite(n) && n >= min && n <= max;
-  if (!between(c.dayBudgetUsd, 0.05, 500))
-    return "The budget per day must be between $0.05 and $500.";
+  if (!between(c.dayBudgetUsd, 1, 500))
+    return "The budget per run must be at least $1 (between $1 and $500).";
   if (!Number.isInteger(c.maxMinutes) || !between(c.maxMinutes, 1, 120))
     return "The time limit must be a whole number from 1 to 120 minutes.";
   if (!TONES.some((t) => t.id === c.tone)) return "Choose a tone.";

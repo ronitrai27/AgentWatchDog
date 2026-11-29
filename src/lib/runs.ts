@@ -1,6 +1,7 @@
 // Reads the pipeline's runs and their events for the signed-in user. The pipeline writes them
 // (pipeline/src/runs.ts, pipeline/src/events.ts); the web only reads, always filtered by user.
-import { db } from "./db";
+import { DEFAULT_CONFIG } from "./agent-config";
+import { db, withUser } from "./db";
 
 export type RunStatus =
   | "running"
@@ -141,15 +142,31 @@ export async function listRuns(
   return rows.map(view);
 }
 
+async function savedBudgetUsd(userId: string): Promise<number> {
+  return withUser(userId, async (c) => {
+    const { rows } = await c.query<{ day_budget_usd: string }>(
+      `SELECT day_budget_usd FROM agent_config WHERE user_id = $1`,
+      [userId],
+    );
+    const raw = rows[0]?.day_budget_usd;
+    if (raw === undefined || raw === null) return DEFAULT_CONFIG.dayBudgetUsd;
+    const n = Number(raw);
+    return n === 5 ? DEFAULT_CONFIG.dayBudgetUsd : Math.max(1, n);
+  });
+}
+
 export async function getRun(
   userId: string,
   runId: string,
 ): Promise<RunView | null> {
-  const { rows } = await db().query<Row>(
-    `SELECT ${COLUMNS} FROM runs WHERE user_id = $1 AND run_id = $2`,
-    [userId, runId],
-  );
-  return rows[0] ? view(rows[0]) : null;
+  const [{ rows }, budgetUsd] = await Promise.all([
+    db().query<Row>(
+      `SELECT ${COLUMNS} FROM runs WHERE user_id = $1 AND run_id = $2`,
+      [userId, runId],
+    ),
+    savedBudgetUsd(userId).catch(() => DEFAULT_CONFIG.dayBudgetUsd),
+  ]);
+  return rows[0] ? { ...view(rows[0]), dayBudgetUsd: budgetUsd } : null;
 }
 
 /**

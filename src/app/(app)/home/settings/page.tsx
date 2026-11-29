@@ -37,7 +37,7 @@ export default async function SettingsPage() {
   return (
     <SettingsView
       initial={agent?.config ?? null}
-      spentTodayUsd={agent?.spentTodayUsd ?? 0}
+      maxRunCostUsd={agent?.maxRunCostUsd ?? 0}
       workspace={<Workspace setup={setup} />}
       keys={<EnvVariables setup={setup} />}
       triggers={triggers}

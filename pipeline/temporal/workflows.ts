@@ -176,6 +176,15 @@ export async function labChecks(start: LabStart): Promise<CheckResult[]> {
             return await work();
           } catch (error) {
             if (isCancellation(error)) throw error;
+            if (
+              /BudgetError|went above \$/i.test(
+                String(
+                  (error as { cause?: { type?: string } })?.cause?.type ??
+                    error,
+                ),
+              )
+            )
+              throw error;
             return null;
           }
         };
@@ -329,6 +338,30 @@ export async function labChecks(start: LabStart): Promise<CheckResult[]> {
       }
     });
   } catch (error) {
+    const cause = (error as { cause?: { type?: string; message?: string } })
+      ?.cause;
+    const budgetKilled =
+      cause?.type === "BudgetError" ||
+      /went above \$/i.test(String(cause?.message ?? error));
+    const budgetReason =
+      cause?.message ??
+      (error instanceof Error ? error.message : String(error));
+    if (budgetKilled && start.report)
+      await CancellationScope.nonCancellable(() =>
+        cleanup
+          .labNote(
+            {
+              run: input.run,
+              repo: input.repo,
+              pr: input.pr,
+              report: start.report as NonNullable<LabStart["report"]>,
+            },
+            "budget_killed",
+            results,
+            budgetReason,
+          )
+          .catch(() => {}),
+      );
     if (timedOut && start.report)
       await CancellationScope.nonCancellable(() =>
         cleanup
@@ -345,9 +378,9 @@ export async function labChecks(start: LabStart): Promise<CheckResult[]> {
           )
           .catch(() => {}),
       );
-    // A crash (not a cancel by a newer run) is reported too, so no run ends silently.
+    // A crash (not a cancel by a newer run or budget kill) is reported too, so no run ends silently.
     const report = start.report;
-    if (!isCancellation(error) && report)
+    if (!isCancellation(error) && !budgetKilled && report)
       await CancellationScope.nonCancellable(() =>
         cleanup
           .labNote(
@@ -359,12 +392,14 @@ export async function labChecks(start: LabStart): Promise<CheckResult[]> {
           .catch(() => {}),
       );
     await CancellationScope.nonCancellable(() =>
-      isCancellation(error)
+      isCancellation(error) || budgetKilled
         ? cleanup.labFinish(
             input,
             results,
             "cancelled",
-            reason ?? "the run was cancelled",
+            budgetKilled
+              ? `killed: ${budgetReason}`
+              : (reason ?? "the run was cancelled"),
           )
         : cleanup.labFinish(
             input,

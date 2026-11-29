@@ -85,7 +85,7 @@ import { isNetworkError, networkStopReason } from "./net";
 import { type ReportTarget, sendReport } from "./notify";
 import { inspectPatch } from "./policy";
 import { prBody } from "./pr-body";
-import type { Spend } from "./spend";
+import { BudgetError, type Spend } from "./spend";
 import { type AgentContext, testPath } from "./tools";
 import type { Workspace } from "./workspace";
 
@@ -2071,7 +2071,8 @@ const onError = async (_: unknown, failure: NodeError, config?: unknown) => {
     signal?: AbortSignal;
     context?: { spend?: { modelId?: string } };
   };
-  if (signal?.aborted) throw failure.error;
+  if (signal?.aborted || failure.error instanceof BudgetError)
+    throw failure.error;
   // The network stayed down through the retries: Rox's infrastructure, not the user's code.
   if (isNetworkError(failure.error))
     return stop(

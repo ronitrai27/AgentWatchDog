@@ -478,7 +478,7 @@ function RunDetail({
   onStatus: (badge: HeaderBadge | null) => void;
 }) {
   const { run, events } = useRunStream(id);
-  const [tab, setTab] = useState<"steps" | "live">("steps");
+  const [tab, setTab] = useState<"steps" | "live">("live");
   // Percentage of the sheet height taken by the top summary card (null = natural height).
   const [summaryPct, setSummaryPct] = useState<number | null>(null);
   // Live events: every saved event of the run (run_events), replayed on open, then new ones as
@@ -641,8 +641,11 @@ function RunDetail({
           <Stat
             label="Cost"
             icon={<CoinsIcon className="size-3.5 text-ink/75" />}
-            value={money(run.costUsd)}
-            hint={run.dayBudgetUsd ? `of $${run.dayBudgetUsd}/day` : undefined}
+            value={
+              run.dayBudgetUsd
+                ? `${money(run.costUsd)} / $${run.dayBudgetUsd}`
+                : money(run.costUsd)
+            }
           />
           <Stat
             label="Duration"

@@ -85,14 +85,14 @@ export function createRox(deps: RoxDeps) {
         for (const t of mine) live += t.spentUsd + t.pendingUsd;
         return {
           config: now.config,
-          usd: now.config.dayBudgetUsd - now.spentTodayUsd - live,
+          usd: Math.max(1, now.config.dayBudgetUsd) - live,
         };
       };
       const { config, usd } = await left();
       if (usd < 0.01)
         throw new ModelUnavailable(
-          `The budget of $${config.dayBudgetUsd.toFixed(2)} for today is used up.`,
-          "Raise it in Settings > Agent, or wait until midnight UTC.",
+          `The budget of $${config.dayBudgetUsd.toFixed(2)} per run is used up.`,
+          "Raise it in Settings > Agent.",
         );
       // One answer may use at most a quarter of what is left, so a small budget still allows steps.
       const outputCap = Math.min(

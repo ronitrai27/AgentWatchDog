@@ -26,15 +26,17 @@ export type Usage = {
   input_token_details?: { cache_read?: number };
 };
 
+export const HARD_KILL_USD = 1;
+
 export class Spend {
   usd = 0;
   calls = 0;
   tokens = 0;
-  /** What this budget had already spent when it was loaded (rebuilt from the trace). */
-  private atLoad = 0;
+  /** Total cost across every step of this run (including security hunt + fix). */
+  totalUsd = 0;
   private constructor(
     readonly run: string,
-    /** What was left of the user's day budget when this was loaded. */
+    /** The user's Max per run budget (Settings > Agent). */
     readonly limit: number,
     readonly models: RunModels,
   ) {}
@@ -43,16 +45,16 @@ export class Spend {
     return this.models.modelId;
   }
 
+  /** Effective kill threshold: any run cost above $1 (or the configured cap) kills the run. */
+  private get killAt() {
+    return Math.min(this.limit, HARD_KILL_USD);
+  }
+
   /** The model for one call: the run's model, never one chosen in code. */
   llm(maxTokens: number) {
     return this.models.llm(maxTokens);
   }
 
-  /**
-   * @param leftUsd What is left of the user's day budget now (chat and every run of the day).
-   * @param only Which steps count toward this budget. The security hunt keeps its own count, so
-   *   the fix agent and the hunt never spend each other's share of what is left.
-   */
   static async load(
     run: string,
     leftUsd: number,
@@ -61,8 +63,11 @@ export class Spend {
   ): Promise<Spend> {
     const spend = new Spend(run, leftUsd, models);
     for (const e of await readEvents(run))
-      if (e.kind === "model.call" && only(e.step)) spend.add(e.data ?? {});
-    spend.atLoad = spend.usd;
+      if (e.kind === "model.call") {
+        const d = e.data ?? {};
+        spend.totalUsd += Number(d.usd ?? 0);
+        if (only(e.step)) spend.add(d);
+      }
     return spend;
   }
 
@@ -74,9 +79,9 @@ export class Spend {
 
   /** Called before every model call. */
   check() {
-    if (this.usd - this.atLoad >= this.limit)
+    if (this.totalUsd > this.killAt)
       throw new BudgetError(
-        `the day budget is used up ($${this.limit.toFixed(4)} was left when this step started; Settings > Agent)`,
+        `run cost ($${this.totalUsd.toFixed(4)}) went above $${this.killAt.toFixed(2)} USD`,
       );
   }
 
@@ -96,6 +101,7 @@ export class Spend {
       usd: Number(usd.toFixed(6)),
     };
     this.add(data);
+    this.totalUsd += data.usd;
     await emit(this.run, {
       step,
       kind: "model.call",
@@ -103,6 +109,10 @@ export class Spend {
       ms,
       data,
     });
+    if (this.totalUsd > this.killAt)
+      throw new BudgetError(
+        `run cost ($${this.totalUsd.toFixed(4)}) went above $${this.killAt.toFixed(2)} USD`,
+      );
   }
 }
 
