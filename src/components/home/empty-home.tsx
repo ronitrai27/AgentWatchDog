@@ -88,18 +88,19 @@ function Box({
   title,
   text,
   demo = false,
+  href,
+  onClick,
   children,
 }: {
   title: string;
   text: string;
   demo?: boolean;
+  href?: string;
+  onClick?: () => void;
   children: ReactNode;
 }) {
-  return (
-    <motion.li
-      variants={RISE}
-      className="flex min-w-0 list-none items-center gap-3"
-    >
+  const inner = (
+    <>
       {children}
       <div className="min-w-0">
         <h3 className="flex items-center gap-1.5 font-rox text-[13px] font-medium text-ink">
@@ -114,6 +115,32 @@ function Box({
           {text}
         </p>
       </div>
+    </>
+  );
+
+  return (
+    <motion.li
+      variants={RISE}
+      className="flex min-w-0 list-none items-center gap-3"
+    >
+      {href ? (
+        <Link
+          href={href}
+          className="focusable flex min-w-0 w-full items-center gap-3 rounded-lg text-left transition-opacity hover:opacity-80"
+        >
+          {inner}
+        </Link>
+      ) : onClick ? (
+        <button
+          type="button"
+          onClick={onClick}
+          className="focusable flex min-w-0 w-full cursor-pointer items-center gap-3 rounded-lg text-left transition-opacity hover:opacity-80"
+        >
+          {inner}
+        </button>
+      ) : (
+        inner
+      )}
     </motion.li>
   );
 }
@@ -172,6 +199,7 @@ function writeCachedInsights(repo: string | null, data: Insights): void {
 
 export function EmptyHome({
   setup,
+  isJudge = false,
   name,
   connectedApps,
   busy,
@@ -179,6 +207,7 @@ export function EmptyHome({
   onSend,
 }: {
   setup: SetupState;
+  isJudge?: boolean;
   name: string;
   connectedApps: BrandId[];
   busy: boolean;
@@ -190,7 +219,13 @@ export function EmptyHome({
   const [insights, setInsights] = useState<Insights | null>(null);
   const [failed, setFailed] = useState(false);
 
+  const pickPrompt = (text: string) => {
+    setDraft(text);
+    setFocus((n) => n + 1);
+  };
+
   useEffect(() => {
+    if (isJudge) return;
     const cached = readCachedInsights(setup.repo);
     if (cached) {
       setInsights(cached);
@@ -205,7 +240,7 @@ export function EmptyHome({
       })
       .catch(() => !stop.signal.aborted && setFailed(true));
     return () => stop.abort();
-  }, [setup.repo]);
+  }, [isJudge, setup.repo]);
 
   const why = reason(insights, failed);
   const idle = <IdleVector busy={!insights && !failed} />;
@@ -262,59 +297,124 @@ export function EmptyHome({
               aria-label="Quick Insights"
               className="mx-auto mt-4 grid max-w-5xl gap-x-6 gap-y-5 p-0 sm:grid-cols-2 lg:grid-cols-3"
             >
-              <Box
-                title="Commits"
-                text={
-                  activity
-                    ? `${activity.total}${plus(activity.capped)} in the last 14 days`
-                    : why
-                }
-              >
-                {activity ? <CommitsVector perDay={activity.perDay} /> : idle}
-              </Box>
-              <Box
-                title="Security basics"
-                text={
-                  security
-                    ? missing.length
-                      ? `${passed} of ${security.length} in place. Missing ${missing[0]}`
-                      : "All in place"
-                    : why
-                }
-              >
-                {security ? (
-                  <SecurityVector oks={security.map((c) => c.ok)} />
-                ) : (
-                  idle
-                )}
-              </Box>
-              <Box
-                title="Pull requests"
-                text={
-                  pulls
-                    ? `${pulls.total}${plus(pulls.capped)} total: ${pulls.open} open, ${pulls.merged} merged, ${pulls.closed} closed`
-                    : why
-                }
-              >
-                {pulls ? (
-                  <PullsVector
-                    open={pulls.open}
-                    merged={pulls.merged}
-                    closed={pulls.closed}
-                  />
-                ) : (
-                  idle
-                )}
-              </Box>
-              <Box demo title="Errors" text="Sample. Connect Sentry">
-                <ErrorsVector />
-              </Box>
-              <Box demo title="Deploys" text="Sample. Connect Vercel">
-                <DeploysVector />
-              </Box>
-              <Box demo title="Alerts" text="Sample. Connect Slack">
-                <AlertsVector />
-              </Box>
+              {isJudge ? (
+                <>
+                  <Box
+                    title="Use Trap-pack"
+                    text="Run curated failure traps on the bundled demo app."
+                    onClick={() =>
+                      pickPrompt("Run the Trap-pack against the demo app")
+                    }
+                  >
+                    <SecurityVector oks={[true, true, true, true]} />
+                  </Box>
+                  <Box
+                    title="View all runs"
+                    text="Inspect past investigations, diffs, and sandbox checks."
+                    href="/home/runs"
+                  >
+                    <DeploysVector />
+                  </Box>
+                  <Box
+                    title="View audit logs"
+                    text="Review every recorded action and verdict."
+                    onClick={() =>
+                      pickPrompt("Show the recent audit logs for this session")
+                    }
+                  >
+                    <AlertsVector />
+                  </Box>
+                  <Box
+                    title="Configure settings"
+                    text="Adjust models, sandbox, and agent rules."
+                    href="/home/settings"
+                  >
+                    <CommitsVector
+                      perDay={[2, 4, 3, 6, 5, 7, 4, 3, 6, 8, 5, 4, 6, 7]}
+                    />
+                  </Box>
+                  <Box
+                    title="Demo PR run"
+                    text="Trigger a sample pull request investigation."
+                    onClick={() =>
+                      pickPrompt("Start a demo PR run on the bundled demo app")
+                    }
+                  >
+                    <PullsVector open={2} merged={5} closed={1} />
+                  </Box>
+                  <Box
+                    title="Demo Sentry error event"
+                    text="Replay a recorded Sentry exception in the sandbox."
+                    onClick={() =>
+                      pickPrompt(
+                        "Replay a demo Sentry error event and investigate it",
+                      )
+                    }
+                  >
+                    <ErrorsVector />
+                  </Box>
+                </>
+              ) : (
+                <>
+                  <Box
+                    title="Commits"
+                    text={
+                      activity
+                        ? `${activity.total}${plus(activity.capped)} in the last 14 days`
+                        : why
+                    }
+                  >
+                    {activity ? (
+                      <CommitsVector perDay={activity.perDay} />
+                    ) : (
+                      idle
+                    )}
+                  </Box>
+                  <Box
+                    title="Security basics"
+                    text={
+                      security
+                        ? missing.length
+                          ? `${passed} of ${security.length} in place. Missing ${missing[0]}`
+                          : "All in place"
+                        : why
+                    }
+                  >
+                    {security ? (
+                      <SecurityVector oks={security.map((c) => c.ok)} />
+                    ) : (
+                      idle
+                    )}
+                  </Box>
+                  <Box
+                    title="Pull requests"
+                    text={
+                      pulls
+                        ? `${pulls.total}${plus(pulls.capped)} total: ${pulls.open} open, ${pulls.merged} merged, ${pulls.closed} closed`
+                        : why
+                    }
+                  >
+                    {pulls ? (
+                      <PullsVector
+                        open={pulls.open}
+                        merged={pulls.merged}
+                        closed={pulls.closed}
+                      />
+                    ) : (
+                      idle
+                    )}
+                  </Box>
+                  <Box demo title="Errors" text="Sample. Connect Sentry">
+                    <ErrorsVector />
+                  </Box>
+                  <Box demo title="Deploys" text="Sample. Connect Vercel">
+                    <DeploysVector />
+                  </Box>
+                  <Box demo title="Alerts" text="Sample. Connect Slack">
+                    <AlertsVector />
+                  </Box>
+                </>
+              )}
             </motion.ul>
           </motion.div>
         </div>

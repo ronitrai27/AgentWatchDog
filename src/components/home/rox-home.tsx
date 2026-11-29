@@ -18,10 +18,12 @@ const FADE = { duration: 0.28, ease: [0.4, 0, 0.2, 1] } as const;
  */
 export function RoxHome({
   setup,
+  isJudge,
   name,
   connectedApps,
 }: {
   setup: SetupState;
+  isJudge: boolean;
   name: string;
   connectedApps: BrandId[];
 }) {
@@ -93,6 +95,7 @@ export function RoxHome({
           >
             <EmptyHome
               setup={setup}
+              isJudge={isJudge}
               name={name}
               connectedApps={connectedApps}
               busy={busy}

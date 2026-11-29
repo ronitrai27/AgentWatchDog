@@ -38,6 +38,7 @@ export default async function ConnectionsPage({
 
   return (
     <ConnectionsView
+      isJudge={session.mode === "demo"}
       repo={setup?.repo ?? null}
       slack={reports?.connections.find((c) => c.provider === "slack") ?? null}
       telegram={

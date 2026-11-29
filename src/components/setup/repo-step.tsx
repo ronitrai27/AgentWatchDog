@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { saveRepo } from "@/app/(app)/home/actions";
-import { DEMO_REPO } from "@/lib/models";
+import { DEMO_REPO, repoLabel } from "@/lib/models";
 import { Brand } from "./brand";
 import { Select } from "./select";
 import { StepError } from "./step-error";
@@ -65,11 +65,25 @@ export function RepoStep({
 
   return (
     <>
-      <p className="text-[13px] leading-relaxed text-ink-soft">
-        {isJudge
-          ? "Quick Demo Mode uses an app that comes with Rox."
-          : "Rox works on this repository only. It writes to branches that start with awd/ and has no way to merge."}
-      </p>
+      {isJudge ? (
+        <div className="text-[13px] leading-relaxed text-ink-soft">
+          <p>
+            This is the repository Rox runs against in Quick Demo Mode: a copy
+            of Testing_SRE_Demo_App, the shop API we built and wired to Sentry
+            and Better Stack. It ships inside Rox, so a run needs no GitHub
+            account, and its pull requests stay on this machine.
+          </p>
+          <p className="mt-1.5">
+            You can always connect your own repository in the live app, with Try
+            live in the real world at the top of the page.
+          </p>
+        </div>
+      ) : (
+        <p className="text-[13px] leading-relaxed text-ink-soft">
+          Rox works on this repository only. It writes to branches that start
+          with awd/ and has no way to merge.
+        </p>
+      )}
 
       <div className="mt-3 flex flex-col gap-2 sm:flex-row">
         <Select
@@ -92,9 +106,9 @@ export function RepoStep({
           }
           options={repos.map(({ name, hidden }) => ({
             value: name,
-            label: name,
+            label: repoLabel(name),
             icon: <Brand id="github" size={20} />,
-            hint: isJudge ? "Bundled" : hidden ? "Private" : undefined,
+            hint: isJudge ? "Bundled copy" : hidden ? "Private" : undefined,
           }))}
           footer={
             isJudge ? undefined : (

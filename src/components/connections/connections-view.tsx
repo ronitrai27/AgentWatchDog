@@ -218,6 +218,7 @@ function ConnectorTile({
 }
 
 export function ConnectionsView({
+  isJudge = false,
   repo: _repo,
   slack,
   telegram,
@@ -227,6 +228,7 @@ export function ConnectionsView({
   vercelNotice,
   reportTo: _reportTo,
 }: {
+  isJudge?: boolean;
   repo: string | null;
   slack: ReportConnection | null;
   telegram: ReportConnection | null;
@@ -468,21 +470,31 @@ export function ConnectionsView({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-ink/18 bg-paper/45 px-5 py-2.5">
-                    <button
-                      type="button"
-                      onClick={() => toggle(item.id)}
-                      className={`focusable inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-[12px] font-medium transition-colors ${
-                        isOn
-                          ? "border bg-black text-white"
-                          : "border-ink/25 bg-white text-ink hover:bg-paper"
-                      }`}
-                    >
-                      <ArrowLeftRightIcon
-                        aria-hidden="true"
-                        className="size-3.5 opacity-75"
-                      />
-                      {isOn ? "Connected" : "Connect"}
-                    </button>
+                    {isJudge ? (
+                      <span className="inline-flex h-7 items-center gap-1.5 rounded border border-green-800/25 bg-green-800/8 px-2.5 text-[12px] font-medium text-green-900">
+                        <ArrowLeftRightIcon
+                          aria-hidden="true"
+                          className="size-3.5 opacity-75"
+                        />
+                        Demo mode
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => toggle(item.id)}
+                        className={`focusable inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-[12px] font-medium transition-colors ${
+                          isOn
+                            ? "border bg-black text-white"
+                            : "border-ink/25 bg-white text-ink hover:bg-paper"
+                        }`}
+                      >
+                        <ArrowLeftRightIcon
+                          aria-hidden="true"
+                          className="size-3.5 opacity-75"
+                        />
+                        {isOn ? "Connected" : "Connect"}
+                      </button>
+                    )}
                     <div className="flex items-center gap-1.5">
                       {(BADGES[item.id] ?? []).map((b) => (
                         <span

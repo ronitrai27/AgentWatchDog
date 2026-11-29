@@ -252,7 +252,14 @@ export function SetupGuide({
   };
 
   if (!shown)
-    return <RoxHome setup={state} name={name} connectedApps={connectedApps} />;
+    return (
+      <RoxHome
+        setup={state}
+        isJudge={isJudge}
+        name={name}
+        connectedApps={connectedApps}
+      />
+    );
 
   return (
     <div className="mx-auto max-w-[720px]">
