@@ -479,7 +479,9 @@ export async function labFix(input: FixInput): Promise<FixResult> {
       title: input.caseId
         ? `Seeded bug ${input.caseId}`
         : input.incident
-          ? "Reproducing and fixing the Sentry error"
+          ? input.incident.source === "betterstack"
+            ? "Investigating the Better Stack outage"
+            : "Reproducing and fixing the Sentry error"
           : "Fixing the failures",
       status: "running",
       attempt: attempt(),

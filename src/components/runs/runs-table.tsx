@@ -75,7 +75,7 @@ const since = (iso: string) => {
 const msOf = (r: RunView) =>
   r.durationMs ?? Date.now() - new Date(r.startedAt).getTime();
 
-/** What the run concluded, as a coloured outline badge. */
+/** What the run concluded, as a solid coloured badge. */
 function outcomeBadge(r: RunView): {
   label: string;
   cls: string;
@@ -84,60 +84,60 @@ function outcomeBadge(r: RunView): {
   if (r.prMergedAt)
     return {
       label: "Merged",
-      cls: "border-violet-300 text-violet-700",
+      cls: "bg-violet-600",
       note: "Rox merged its fix",
     };
   if (r.outcome === "fixed")
     return {
       label: "Fixed",
-      cls: "border-green-300 text-green-700",
+      cls: "bg-green-700",
       note: r.prUrl ? "Pull request opened" : "Fix verified",
     };
   if (r.outcome === "nothing_to_fix")
     return {
       label: "Clean",
-      cls: "border-green-300 text-green-700",
+      cls: "bg-green-700",
       note: "Nothing to fix",
     };
   if (r.outcome === "unknown")
     return {
       label: "Diagnosed",
-      cls: "border-amber-300 text-amber-700",
+      cls: "bg-amber-600",
       note: "Cause not known, reported",
     };
   if (r.outcome === "infra")
     return {
       label: "Infra issue",
-      cls: "border-red-300 text-red-700",
+      cls: "bg-red-600",
       note: r.reason ?? "Rox's own infrastructure failed, not your code",
     };
   if (r.outcome === "gave_up")
     return {
       label: "Gave up",
-      cls: "border-amber-300 text-amber-700",
+      cls: "bg-amber-600",
       note: r.reason ?? "No safe fix found",
     };
   if (r.status === "failed")
     return {
       label: "Error",
-      cls: "border-red-300 text-red-700",
+      cls: "bg-red-600",
       note: r.reason ?? "Rox stopped on an error",
     };
   if (r.status === "cancelled" || r.status === "aborted")
     return {
       label: "Stopped",
-      cls: "border-neutral-300 text-neutral-600",
+      cls: "bg-neutral-600",
       note: r.reason ?? "Cancelled",
     };
   if (r.status === "running" || r.status === "paused")
     return {
       label: "Working",
-      cls: "border-sky-300 text-sky-700",
+      cls: "bg-sky-600",
       note: "In progress",
     };
   return {
     label: OUTCOME[r.outcome ?? ""] ?? "Checked",
-    cls: "border-neutral-300 text-neutral-600",
+    cls: "bg-neutral-600",
     note: "Checks finished",
   };
 }
@@ -469,13 +469,13 @@ export function RunsTable({ initial }: { initial: RunView[] }) {
                               {money(r.costUsd)}
                             </span>
                           </div>
-                          <p className="mt-0.5 truncate text-[11.5px] text-ink/55">
+                          <p className="mt-0.5 truncate text-[11.5px] text-ink capitalize">
                             {r.model ?? "-"}
                           </p>
                         </td>
                         <td className="max-w-[200px] px-4 py-3">
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full border bg-white px-2 py-0.5 text-[11.5px] font-medium ${out.cls}`}
+                            className={`inline-flex items-center gap-1 rounded-full border border-white px-2 py-0.5 text-[11.5px] font-medium text-white ${out.cls}`}
                           >
                             {r.prMergedAt && (
                               <GitMergeIcon className="size-3" />

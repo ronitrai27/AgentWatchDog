@@ -117,10 +117,13 @@ test("every tool has a unique valid name, a timeout and a group", () => {
   );
   for (const def of roxTools) {
     assert.match(def.name, /^[a-zA-Z0-9_-]{1,64}$/);
-    assert.ok(def.timeoutMs <= 60_000, def.name);
+    // A subagent tool runs several model and MCP calls; every other tool answers within a minute.
+    const limit = def.group === "integration" ? 180_000 : 60_000;
+    assert.ok(def.timeoutMs <= limit, def.name);
   }
   assert.deepEqual([...new Set(roxTools.map((t) => t.group))].sort(), [
     "connections",
+    "integration",
     "plan",
     "repo",
     "runs",
@@ -302,9 +305,9 @@ test("connections_list: GitHub connected, Slack connectable, the rest not built"
     // Only what the database knows: no app is listed from a hardcoded list.
     assert.deepEqual(
       list.map((c) => c.id),
-      ["github", "slack", "sentry"],
+      ["github", "slack", "sentry", "betterstack", "vercel"],
     );
-    assert.match(out.summary, /1 of 3 connected/);
+    assert.match(out.summary, /1 of 5 connected/);
   }
 });
 

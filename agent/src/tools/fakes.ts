@@ -145,6 +145,8 @@ export function fakeStore(
     getUser: async () => user,
     getReportConnections: async () => ({ connections: [], reportTo: null }),
     listKeyProviders: async () => options.keys ?? ["openai", "google"],
+    getMcpOAuth: async () => null,
+    saveMcpOAuth: async () => {},
     listRuns: async (_userId: string, f: RunFilter) => {
       const inWindow = runs.filter(
         (r) =>

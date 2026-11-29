@@ -60,6 +60,18 @@ export function createRox(deps: RoxDeps) {
   const spending = new Map<string, Set<Turn>>();
   const feed = new EventEmitter().setMaxListeners(0);
 
+  /** The subagent model from the setup guide. Any problem with it falls back to the main model. */
+  async function subagentModel(userId: string, outputCap: number) {
+    try {
+      const id = (await store.getSetup(userId))?.subagent;
+      return id
+        ? { model: await deps.models(userId, id, outputCap), modelId: id }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function execute(
     userId: string,
     sessionId: string,
@@ -111,6 +123,7 @@ export function createRox(deps: RoxDeps) {
         docker: deps.docker,
         model: await deps.models(userId, modelId, outputCap),
         modelId,
+        subagent: await subagentModel(userId, outputCap),
         outputCap,
         config,
         limits: {

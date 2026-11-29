@@ -1,5 +1,6 @@
 // What a tool is. Every tool is one definition; the runner adds the timeout, the input
 // check, the error wording and the size limit, so a tool only has to do its job.
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { z } from "zod";
 import type { DockerClient } from "../integrations/docker";
 import type { GithubClient } from "../integrations/github";
@@ -54,7 +55,23 @@ export type ToolServices = {
   docker: DockerClient;
 };
 
+/** The model a tool may run a subagent on, with the turn's budget. */
+export type SubagentModel = {
+  model: BaseChatModel;
+  modelId: string;
+  /** The longest answer one call may give, in tokens. */
+  outputCap: number;
+  /** Holds money for one model call, if the day's budget still has it. */
+  reserve: (usd: number) => Promise<{ ok: boolean; leftUsd: number }>;
+  /** Counts what a finished call cost against the turn. */
+  spent: (usd: number) => void;
+};
+
 export type ToolContext = ToolServices & {
+  /** The id of this tool call, so events a tool streams can name the step they belong to. */
+  callId?: string;
+  /** Set during a chat turn: the user's subagent model (or the main one) and the budget. */
+  subagent?: SubagentModel;
   /** Aborted when the call times out or the user stops the run. Tools should pass it to fetch and child processes. */
   signal: AbortSignal;
   /** Streams an event to the chat (for tools that show something in the UI, like the plan). */

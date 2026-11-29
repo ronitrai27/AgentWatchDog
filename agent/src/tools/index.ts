@@ -4,6 +4,7 @@ import { ToolMessage } from "@langchain/core/messages";
 import { type ToolRuntime, tool } from "@langchain/core/tools";
 import type { Turn } from "../graph/graph";
 import { connectionsList } from "./connections";
+import { integrationQuery } from "./integration";
 import { planUpdate } from "./plan";
 import { repoInfo } from "./repo";
 import { modelText, runTool } from "./run";
@@ -25,6 +26,8 @@ export const roxTools = [
   setupOverview,
   // plan: the plan or queue the user sees for a job with several steps
   planUpdate,
+  // integration: Better Stack, Sentry and Vercel, asked through a read-only MCP subagent
+  integrationQuery,
 ] as ToolDef[];
 
 const overLimit = (limit: number) => async () => {
@@ -49,6 +52,17 @@ export const langchainTools = roxTools.map((def) =>
           ...turn,
           signal: runtime.signal ?? new AbortController().signal,
           emit: async (event) => runtime.writer?.(event),
+          callId: runtime.toolCallId,
+          subagent: {
+            model: turn.subagent?.model ?? turn.model,
+            modelId: turn.subagent?.modelId ?? turn.modelId,
+            outputCap: turn.outputCap,
+            reserve: turn.reserve,
+            spent: (usd) => {
+              turn.spentUsd += usd;
+              turn.pendingUsd = 0;
+            },
+          },
         },
       );
       return new ToolMessage({

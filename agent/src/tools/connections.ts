@@ -31,7 +31,8 @@ export const connectionsList = defineTool({
   name: "connections_list",
   group: "connections",
   description:
-    "Reads, right now, everything about the apps around Rox in one call: each connection (GitHub, Slack, Sentry; Telegram only when saved) as connected, not connected, or an error with the exact reason (Slack is also checked live), " +
+    "Reads, right now, everything about the apps around Rox in one call: each connection (GitHub, Slack, Sentry, Better Stack, Vercel; Telegram only when saved) as connected, not connected, or an error with the exact reason (Slack is also checked live), " +
+    "with `queryWith` naming the tool that reads that app's data (integration_query for Sentry, Better Stack and Vercel), " +
     "AND the triggers the user turned on in Settings > Workflow for every app (what wakes Rox: a PR against main, a failed CI check, a new Sentry issue, ...), with whether each can actually fire. " +
     "Call it every time the user asks what Rox is connected to, what wakes Rox, which triggers are on, or what Rox can see or do. The user can change these at any moment, so never answer from an earlier call. " +
     "It only reads. To change a connection the user goes to Connections (/home/connections); to change triggers, Settings > Workflow (/home/settings). Say so when they want to change something.",
@@ -150,6 +151,54 @@ export const connectionsList = defineTool({
           connectAt: "/home/connections",
         };
 
+    // Apps Rox QUERIES through their MCP servers (integration_query). Connected means Rox can ask them now.
+    const QUERY = "integration_query";
+    const betterstack: Connection & { queryWith?: string } = setup.betterstack
+      ? {
+          id: "betterstack",
+          name: "Better Stack",
+          status: "connected",
+          detail: `Connected to ${setup.betterstack.kind} "${setup.betterstack.name}". Rox can read monitors, heartbeats, incidents, on-call and logs now.`,
+          gives:
+            "wakes Rox when a monitor or heartbeat goes down; answers questions about uptime, incidents and logs",
+          canBeConnectedNow: true,
+          queryWith: QUERY,
+        }
+      : {
+          id: "betterstack",
+          name: "Better Stack",
+          status: "not_connected",
+          detail: "Not connected.",
+          canBeConnectedNow: true,
+          connectAt: "/home/connections",
+        };
+    const vercelRow = await ctx.store.getMcpOAuth(ctx.userId, "vercel");
+    const vercel: Connection & { queryWith?: string } = vercelRow
+      ? {
+          id: "vercel",
+          name: "Vercel",
+          status: "connected",
+          detail:
+            "Signed in to Vercel (OAuth). Rox can read projects, deployments, build logs and runtime errors and logs now. Vercel triggers (deploy webhooks) are not built yet, so Vercel does not wake Rox.",
+          gives:
+            "answers questions about projects, deployments, build logs and runtime errors",
+          canBeConnectedNow: true,
+          queryWith: QUERY,
+        }
+      : {
+          id: "vercel",
+          name: "Vercel",
+          status: "not_connected",
+          detail: "Not connected.",
+          canBeConnectedNow: true,
+          connectAt: "/home/connections",
+        };
+    if (sentry.status === "connected")
+      Object.assign(sentry, {
+        queryWith: QUERY,
+        detail: `${sentry.detail} Rox can read its issues, events, traces and releases now.`,
+      });
+
     // Telegram: it appears once the user linked a chat (Connections > Telegram).
     const tg = saved.find((c) => c.provider === "telegram");
     const telegram: Connection[] = tg
@@ -164,13 +213,21 @@ export const connectionsList = defineTool({
         ]
       : [];
 
-    const connections = [github, slack, sentry, ...telegram];
+    const connections = [
+      github,
+      slack,
+      sentry,
+      betterstack,
+      vercel,
+      ...telegram,
+    ];
 
     // What wakes Rox. A trigger only fires when its app is connected and its webhook is built.
     const on = new Set(setup.triggers ?? []);
     const live: Record<string, boolean> = {
       github: github.status === "connected",
       sentry: sentry.status === "connected",
+      betterstack: betterstack.status === "connected",
     };
     const triggers = TRIGGER_PROVIDERS.map((provider) => {
       const turnedOn = provider.triggers.filter((t) => on.has(t.id));
