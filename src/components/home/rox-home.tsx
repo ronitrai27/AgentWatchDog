@@ -4,9 +4,10 @@ import { SquarePenIcon } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChatPanel } from "@/components/chat/chat-panel";
 import type { BrandId } from "@/components/setup/brand";
+import { ASK_ROX, type AskDetail, takePendingAsk } from "@/lib/ask-rox";
 import type { SetupState } from "@/lib/models";
 import { EmptyHome } from "./empty-home";
 
@@ -18,10 +19,12 @@ const FADE = { duration: 0.28, ease: [0.4, 0, 0.2, 1] } as const;
  */
 export function RoxHome({
   setup,
+  isJudge,
   name,
   connectedApps,
 }: {
   setup: SetupState;
+  isJudge: boolean;
   name: string;
   connectedApps: BrandId[];
 }) {
@@ -45,6 +48,24 @@ export function RoxHome({
       setBusy(false);
     }
   }
+
+  // A question from elsewhere (the run sheet's "Explain this run"): with no chat open, it starts
+  // one. Asked from another page, it waits in sessionStorage until Home opens.
+  const startRef = useRef(start);
+  startRef.current = start;
+  useEffect(() => {
+    if (chatId) return;
+    const onAsk = (e: Event) => {
+      const detail = (e as CustomEvent<AskDetail>).detail;
+      if (!detail || detail.handled) return;
+      detail.handled = true;
+      void startRef.current(detail.text);
+    };
+    window.addEventListener(ASK_ROX, onAsk);
+    const pending = takePendingAsk();
+    if (pending) void startRef.current(pending);
+    return () => window.removeEventListener(ASK_ROX, onAsk);
+  }, [chatId]);
 
   /** The message that opened this chat, handed over once. */
   const takeFirst = useCallback((id: string) => {
@@ -93,6 +114,7 @@ export function RoxHome({
           >
             <EmptyHome
               setup={setup}
+              isJudge={isJudge}
               name={name}
               connectedApps={connectedApps}
               busy={busy}

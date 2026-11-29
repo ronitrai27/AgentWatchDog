@@ -218,6 +218,7 @@ function ConnectorTile({
 }
 
 export function ConnectionsView({
+  isJudge = false,
   repo: _repo,
   slack,
   telegram,
@@ -225,8 +226,11 @@ export function ConnectionsView({
   betterstack,
   vercel,
   vercelNotice,
+  grafana,
+  grafanaNotice,
   reportTo: _reportTo,
 }: {
+  isJudge?: boolean;
   repo: string | null;
   slack: ReportConnection | null;
   telegram: ReportConnection | null;
@@ -236,6 +240,9 @@ export function ConnectionsView({
   vercel: { connected: boolean; ready: boolean; error: string | null };
   /** The result of a Vercel sign-in that just came back, from the URL. */
   vercelNotice: { ok: boolean; text: string } | null;
+  /** Grafana Cloud signs in with OAuth too (read scopes only). */
+  grafana: { connected: boolean };
+  grafanaNotice: { ok: boolean; text: string } | null;
   reportTo: ReportProvider | null;
 }) {
   const router = useRouter();
@@ -251,6 +258,23 @@ export function ConnectionsView({
     sentry: sentry !== null,
     betterstack: betterstack !== null,
     vercel: vercel.connected,
+    grafana: grafana.connected,
+  };
+
+  // Grafana: Connect goes through Grafana Cloud's sign-in; Connected offers to forget the tokens.
+  const toggleGrafana = async () => {
+    if (!grafana.connected) {
+      window.location.href = "/api/connections/grafana/start";
+      return;
+    }
+    if (
+      !window.confirm(
+        "Disconnect Grafana? Rox will stop reading your metrics, logs and alerts.",
+      )
+    )
+      return;
+    await fetch("/api/connections/grafana", { method: "DELETE" });
+    router.refresh();
   };
 
   // Vercel: Connect goes through Vercel's own sign-in; Connected offers to forget the tokens.
@@ -281,7 +305,9 @@ export function ConnectionsView({
             ? setBetterstackOpen(true)
             : id === "vercel"
               ? void toggleVercel()
-              : undefined;
+              : id === "grafana"
+                ? void toggleGrafana()
+                : undefined;
 
   const _activeCount = Object.values(enabled).filter(Boolean).length;
 
@@ -313,6 +339,18 @@ export function ConnectionsView({
             }`}
           >
             Vercel: {vercelNotice?.text ?? vercel.error}
+          </p>
+        )}
+        {grafanaNotice && (
+          <p
+            role={grafanaNotice.ok ? "status" : "alert"}
+            className={`mb-4 rounded-sm border px-4 py-2.5 text-[13px] ${
+              grafanaNotice.ok
+                ? "border-green-800/30 bg-white text-ink"
+                : "border-destructive/30 bg-destructive/5 text-destructive"
+            }`}
+          >
+            Grafana: {grafanaNotice.text}
           </p>
         )}
         <div className="mt-3 mb-10 grid gap-4 lg:grid-cols-2">
@@ -468,21 +506,31 @@ export function ConnectionsView({
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl border-t border-ink/18 bg-paper/45 px-5 py-2.5">
-                    <button
-                      type="button"
-                      onClick={() => toggle(item.id)}
-                      className={`focusable inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-[12px] font-medium transition-colors ${
-                        isOn
-                          ? "border bg-black text-white"
-                          : "border-ink/25 bg-white text-ink hover:bg-paper"
-                      }`}
-                    >
-                      <ArrowLeftRightIcon
-                        aria-hidden="true"
-                        className="size-3.5 opacity-75"
-                      />
-                      {isOn ? "Connected" : "Connect"}
-                    </button>
+                    {isJudge ? (
+                      <span className="inline-flex h-7 items-center gap-1.5 rounded border border-green-800/25 bg-green-800/8 px-2.5 text-[12px] font-medium text-green-900">
+                        <ArrowLeftRightIcon
+                          aria-hidden="true"
+                          className="size-3.5 opacity-75"
+                        />
+                        Demo mode
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => toggle(item.id)}
+                        className={`focusable inline-flex h-7 items-center gap-1.5 rounded border px-2.5 text-[12px] font-medium transition-colors ${
+                          isOn
+                            ? "border bg-black text-white"
+                            : "border-ink/25 bg-white text-ink hover:bg-paper"
+                        }`}
+                      >
+                        <ArrowLeftRightIcon
+                          aria-hidden="true"
+                          className="size-3.5 opacity-75"
+                        />
+                        {isOn ? "Connected" : "Connect"}
+                      </button>
+                    )}
                     <div className="flex items-center gap-1.5">
                       {(BADGES[item.id] ?? []).map((b) => (
                         <span

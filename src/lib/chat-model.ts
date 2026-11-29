@@ -129,6 +129,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       const { event } = action;
       if (event.seq <= state.lastSeq) return state; // already have it
       let live = state.live;
+      // Background memory upkeep (no turn): kept for the seq, never drawn, never "running".
+      if (event.type === "context.compacted")
+        return {
+          ...state,
+          events: [...state.events, event],
+          lastSeq: event.seq,
+        };
       if (live && event.turnId === live.turnId) {
         if (event.type === "assistant.message") live = { ...live, text: "" };
         if (event.type === "model.thinking") live = { ...live, thinking: "" };
@@ -241,6 +248,8 @@ export function buildTurns(state: ChatState): ChatTurn[] {
       }
       continue;
     }
+    // Written in the background after a turn: memory upkeep, nothing to draw.
+    if (event.type === "context.compacted") continue;
     const turn = turnFor(event);
     const d = event.data;
     turn.endedAt = event.occurredAt;
@@ -459,14 +468,16 @@ export type RunRef = {
   pr: number | null;
 };
 
-/** The runs runs_query and runs_get returned in this turn, newest mention first, at most 5. */
+const RUN_TOOLS = new Set(["runs_query", "runs_get", "runs_details"]);
+
+/** The runs the run tools returned in this turn, newest mention first, at most 5. */
 export function runsFrom(turn: ChatTurn): RunRef[] {
   const seen = new Map<string, RunRef>();
   for (const block of turn.blocks) {
     if (block.kind !== "steps") continue;
     for (const step of block.steps) {
       if (step.status !== "done") continue;
-      if (step.name !== "runs_query" && step.name !== "runs_get") continue;
+      if (!RUN_TOOLS.has(step.name)) continue;
       try {
         const parsed = JSON.parse(step.output ?? "") as {
           runs?: RunRef[];

@@ -11,6 +11,7 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ASK_ROX, type AskDetail } from "@/lib/ask-rox";
 import {
   buildTurns,
   chatReducer,
@@ -193,6 +194,28 @@ export function ChatPanel({
     if (text) void sendFirst.current(text);
   }, [sessionId, takeFirst]);
 
+  // A question asked from elsewhere on the page (the run sheet's "Explain this run").
+  const askState = useRef({ running: false, send });
+  askState.current = { running, send };
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      const detail = (e as CustomEvent<AskDetail>).detail;
+      if (!detail || detail.handled) return;
+      detail.handled = true;
+      if (askState.current.running) {
+        setDraft(detail.text);
+        setFocusSignal((n) => n + 1);
+        setSendProblem(
+          "Rox is still answering. The question is in the box: send it when Rox is done.",
+        );
+        return;
+      }
+      void askState.current.send(detail.text);
+    };
+    window.addEventListener(ASK_ROX, onAsk);
+    return () => window.removeEventListener(ASK_ROX, onAsk);
+  }, []);
+
   async function stop() {
     await fetch(`/api/chat/${sessionId}/stop`, { method: "POST" }).catch(
       () => {},
@@ -285,6 +308,7 @@ export function ChatPanel({
             modelId={modelId}
             helperId={helperId}
             focusSignal={focusSignal}
+            suggestions={!running && !draft.trim()}
           />
         </div>
       </section>

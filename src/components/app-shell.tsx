@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { type ReactNode, useId, useState } from "react";
 import { RunSheet, type SheetApp } from "@/components/runs/run-sheet";
+import { repoLabel } from "@/lib/models";
 import { ChatHistory } from "./chat-history";
 import { Brand } from "./setup/brand";
 import { UserAvatar } from "./user-avatar";
@@ -78,9 +79,9 @@ function ConnectedRepo({ repo }: { repo: string | null }) {
         </p>
         <p
           className="truncate text-[13px] font-semibold"
-          title={repo ?? undefined}
+          title={repo ? repoLabel(repo) : undefined}
         >
-          {repo ?? "None selected"}
+          {repo ? repoLabel(repo) : "None selected"}
         </p>
       </div>
     </div>

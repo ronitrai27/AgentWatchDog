@@ -1,4 +1,4 @@
-import Image from "next/image";
+﻿import Image from "next/image";
 
 // Company logos, from public/. White logos sit on a dark tile, and logos that
 // are already a full square fill it.
@@ -17,6 +17,7 @@ const BRANDS = {
   posthog: { src: "/posthog.svg" },
   vercel: { src: "/vercel.png", dark: true },
   betterstack: { src: "/beter-stack.svg", fill: true },
+  grafana: { src: "/grafana.svg" },
 } satisfies Record<string, { src: string; dark?: boolean; fill?: boolean }>;
 
 export type BrandId = keyof typeof BRANDS;

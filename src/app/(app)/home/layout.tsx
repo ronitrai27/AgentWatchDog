@@ -17,7 +17,7 @@ export default async function HomeLayout({ children }: LayoutProps<"/home">) {
 
   const isJudge = session.mode === "demo";
   const user: ShellUser = {
-    name: isJudge ? "User" : (session.name ?? session.login),
+    name: isJudge ? "Judge" : (session.name ?? session.login),
     detail:
       session.email ?? (isJudge ? "Quick Judge session" : `@${session.login}`),
     avatar: session.avatar,

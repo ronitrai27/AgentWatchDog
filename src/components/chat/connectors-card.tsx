@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { CheckIcon } from "lucide-react";
 import { Brand, type BrandId } from "@/components/setup/brand";
@@ -19,6 +19,7 @@ const LOGOS = new Set<string>([
   "posthog",
   "vercel",
   "betterstack",
+  "grafana",
 ]);
 
 /** The apps worth connecting first. */

@@ -1,6 +1,6 @@
-"use client";
+﻿"use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Trace,
   TraceCollapsible,
@@ -11,9 +11,10 @@ import {
 } from "@/components/ui/trace";
 import { formatDuration } from "@/lib/chat-model";
 import { Markdown } from "./markdown";
+import { useAutoOpen } from "./use-auto-open";
 
 /**
- * Rox's reasoning. While it streams the line says "Thinking…" and shimmers, and the text is
+ * Rox's reasoning. While it streams the line says "Thinkingâ€¦" and shimmers, and the text is
  * open so it can be read as it arrives. When it is done the line says "Thought for 5s" and
  * folds away. Built with Trace and TraceCollapsible.
  */
@@ -26,7 +27,7 @@ export function Thinking({
   live: boolean;
   durationMs: number | null;
 }) {
-  // Count seconds while live, so "Thinking…" can be followed by how long it has been.
+  // Count seconds while live, so "Thinkingâ€¦" can be followed by how long it has been.
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
     if (!live) return;
@@ -35,15 +36,10 @@ export function Thinking({
   }, [live]);
 
   // Open while it streams, fold away when it is done. The person can still open it again.
-  const [open, setOpen] = useState(live);
-  const wasLive = useRef(live);
-  useEffect(() => {
-    if (wasLive.current && !live) setOpen(false);
-    wasLive.current = live;
-  }, [live]);
+  const [open, setOpen] = useAutoOpen(live);
 
   const title = live
-    ? "Thinking…"
+    ? "Thinkingâ€¦"
     : durationMs === null
       ? "Thought"
       : durationMs < 1000

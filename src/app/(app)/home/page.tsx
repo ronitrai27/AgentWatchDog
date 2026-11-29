@@ -17,8 +17,8 @@ export default async function HomePage({
   if (!session) redirect("/auth");
 
   const isJudge = session.mode === "demo";
-  // Quick Judge Mode users are all called "User".
-  const displayName = isJudge ? "User" : (session.name ?? session.login);
+  // Quick Judge Mode users are greeted as "Judge".
+  const displayName = isJudge ? "Judge" : (session.name ?? session.login);
   const params = await searchParams;
   const justSignedIn = params.welcome === "1";
   const [setup, reportData] = await Promise.all([

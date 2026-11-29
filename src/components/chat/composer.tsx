@@ -22,6 +22,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { findModel, type ModelId } from "@/lib/models";
+import { Suggestions } from "./suggestions";
 
 // The browser's speech recognition. Not in every browser, so it is feature-detected.
 type Recognition = {
@@ -119,6 +120,7 @@ export function Composer({
   helperId,
   focusSignal,
   leading,
+  suggestions = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -133,6 +135,8 @@ export function Composer({
   focusSignal: number;
   /** Shown at the bottom left, for example the connectors. */
   leading?: ReactNode;
+  /** Show the suggested questions above the box. Clicking one fills the box; nothing is sent. */
+  suggestions?: boolean;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
   const main = findModel(modelId);
@@ -167,6 +171,19 @@ export function Composer({
         if (canSend) onSend();
       }}
     >
+      {suggestions && (
+        <Suggestions
+          disabled={disabled || running}
+          onPick={(text) => {
+            onChange(text);
+            requestAnimationFrame(() => {
+              const el = area.current;
+              el?.focus();
+              el?.setSelectionRange(el.value.length, el.value.length);
+            });
+          }}
+        />
+      )}
       <InputGroup className="rounded-xl border-ink/20 bg-white shadow-[0_1px_3px_rgb(43_58_48/0.10)] has-disabled:bg-white has-disabled:opacity-100 has-[[data-slot=input-group-control]:focus-visible]:border-ink/20! has-[[data-slot=input-group-control]:focus-visible]:ring-0! dark:bg-white">
         <InputGroupTextarea
           ref={area}
