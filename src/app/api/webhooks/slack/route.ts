@@ -1,5 +1,6 @@
-import { slackFromEnv } from "@agent/integrations/slack";
-import { NextResponse } from "next/server";
+﻿import { slackFromEnv } from "@agent/integrations/slack";
+import { after, NextResponse } from "next/server";
+import { handleSlackMessage } from "@/lib/slack-inbound";
 import { decideSlackEvent, validSlackSignature } from "@/lib/slack-webhook";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +10,7 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     adapter: "slack-webhook",
-    agentWired: false,
+    agentWired: true,
     configured: {
       appId: process.env.SLACK_APP_ID ?? null,
       signingSecret: Boolean(process.env.SLACK_SIGNING_SECRET),
@@ -22,8 +23,8 @@ export async function GET() {
 
 /**
  * Receives signed Slack Events API requests (`url_verification`, `app_mention`, `message.im`).
- * Agent execution is intentionally NOT wired yet: mentions are verified, logged, and (when
- * SLACK_BOT_TOKEN is present) acknowledged in-thread with a basic adapter echo.
+ * Mentions and DMs are verified, then answered by Rox in the thread (src/lib/slack-inbound.ts),
+ * for the Rox account that connected this workspace.
  */
 export async function POST(request: Request) {
   const signingSecret = process.env.SLACK_SIGNING_SECRET;
@@ -68,38 +69,19 @@ export async function POST(request: Request) {
   }
 
   console.log(
-    [
-      `[slack] ${decision.source}  event=${decision.eventId}`,
-      `  channel       ${decision.channel}`,
-      `  user          ${decision.user}`,
-      `  thread_ts     ${decision.threadTs}`,
-      `  prompt        ${decision.prompt || "(empty)"}`,
-      "  agent         not wired yet (adapter-only mode)",
-    ].join("\n"),
+    `[slack] ${decision.source} event=${decision.eventId} channel=${decision.channel} thread=${decision.threadTs}`,
   );
 
+  // Slack wants an answer within 3 s; Rox answers in the thread after the response is sent.
   const client = slackFromEnv();
-  if (client) {
-    // Fire-and-forget acknowledgement so Slack gets a 200 within its 3-second deadline.
-    void (async () => {
-      try {
-        await client.addReaction({
-          channel: decision.channel,
-          timestamp: decision.ts,
-          name: "eyes",
-        });
-        await client.replyInThread({
-          channel: decision.channel,
-          threadTs: decision.threadTs,
-          text: `Rox Slack adapter connected! Heard <@${decision.user}> say: "${decision.prompt || "hello"}" (Agent wiring is disabled for now.)`,
-        });
-      } catch (err) {
+  if (client)
+    after(() =>
+      handleSlackMessage(decision).catch((err) =>
         console.error(
-          `[slack] could not send stub reply: ${err instanceof Error ? err.message : err}`,
-        );
-      }
-    })();
-  }
+          `[slack] ${decision.eventId}: ${err instanceof Error ? err.message : err}`,
+        ),
+      ),
+    );
 
   return NextResponse.json(
     {
@@ -107,9 +89,6 @@ export async function POST(request: Request) {
       listened: true,
       source: decision.source,
       eventId: decision.eventId,
-      channel: decision.channel,
-      user: decision.user,
-      prompt: decision.prompt,
       repliedViaBotToken: Boolean(client),
     },
     { status: 202 },

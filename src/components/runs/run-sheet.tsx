@@ -769,6 +769,7 @@ function RunDetail({
           />
         </div>
 
+        {live && <MergeApproval runId={run.id} events={events} />}
         {lastStep && live && (
           <p className="mt-3 flex items-center gap-2 truncate text-[12px] text-ink/80">
             <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-sky-500" />
@@ -904,6 +905,106 @@ function RunDetail({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+const MERGE_KINDS = new Set([
+  "merge.awaiting",
+  "merge.rejected",
+  "merge.expired",
+  "pr.merged",
+  "pr.merge_failed",
+]);
+
+/**
+ * Merge PR is on and the fix was accepted: the run waits for a human. Approve merges (code, in the
+ * workflow); Reject leaves the pull request open. Shown while the last merge event is the question.
+ */
+function MergeApproval({
+  runId,
+  events,
+}: {
+  runId: string;
+  events: RunEventView[];
+}) {
+  const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const last = [...events].reverse().find((e) => MERGE_KINDS.has(e.kind));
+  if (last?.kind !== "merge.awaiting") return null;
+  const data = (last.data ?? {}) as {
+    number?: number;
+    url?: string;
+    until?: string;
+  };
+  const answer = async (approve: boolean) => {
+    setBusy(approve ? "approve" : "reject");
+    setNote(null);
+    const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/merge`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ approve }),
+    }).catch(() => null);
+    const body = (await res?.json().catch(() => null)) as {
+      ok?: boolean;
+      message?: string;
+    } | null;
+    setNote({
+      ok: Boolean(body?.ok),
+      text: body?.message ?? "The answer could not be sent. Try again.",
+    });
+    setBusy(null);
+  };
+  return (
+    <div className="mt-3 rounded-lg border border-amber-600/40 bg-amber-50 p-3">
+      <p className="text-[13px] font-semibold text-ink">
+        Merge pull request #{data.number}?
+      </p>
+      <p className="mt-0.5 text-[12px] text-ink/75">
+        Every check passed and the reviewer accepted the fix. Merge PR is on, so
+        Rox waits for you
+        {data.until
+          ? ` until ${new Date(data.until).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}`
+          : ""}
+        . The same question is in your report app.
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={busy !== null || note?.ok === true}
+          onClick={() => void answer(true)}
+          className="focusable inline-flex h-7 items-center rounded-md bg-green-800 px-3 text-[12px] font-semibold text-white hover:bg-green-900 disabled:opacity-60"
+        >
+          {busy === "approve" ? "Approving…" : "Approve and merge"}
+        </button>
+        <button
+          type="button"
+          disabled={busy !== null || note?.ok === true}
+          onClick={() => void answer(false)}
+          className="focusable inline-flex h-7 items-center rounded-md border border-ink/25 bg-white px-3 text-[12px] font-semibold text-ink hover:bg-paper disabled:opacity-60"
+        >
+          {busy === "reject" ? "Rejecting…" : "Reject"}
+        </button>
+        {data.url && (
+          <a
+            href={data.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-[12px] font-medium text-green-800 underline underline-offset-2"
+          >
+            Open the pull request
+            <ExternalLinkIcon className="size-3" />
+          </a>
+        )}
+      </div>
+      {note && (
+        <p
+          role={note.ok ? "status" : "alert"}
+          className={`mt-2 text-[12px] ${note.ok ? "text-green-900" : "text-destructive"}`}
+        >
+          {note.text}
+        </p>
+      )}
     </div>
   );
 }
