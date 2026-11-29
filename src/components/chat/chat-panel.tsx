@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useEffect, useReducer, useRef, useState } from "react";
 import { CHATS_CHANGED } from "@/components/chat-history";
@@ -31,12 +31,15 @@ export function ChatPanel({
   takeFirst,
   modelId,
   helperId,
+  isJudge = false,
 }: {
   sessionId: string;
   /** The message typed on the empty Home page, if this chat was opened by it. */
   takeFirst: (sessionId: string) => string | null;
   modelId: ModelId | null;
   helperId: ModelId | null;
+  /** Quick Judge Mode: the chips start demo runs and open the trap packs. */
+  isJudge?: boolean;
 }) {
   const [chat, dispatch] = useReducer(chatReducer, initialChat);
   const [reconnecting, setReconnecting] = useState(false);
@@ -284,7 +287,7 @@ export function ChatPanel({
         <div className="shrink-0 pt-3">
           {reconnecting && (
             <output className="mb-2 block px-2 text-[12px] text-ink-muted">
-              Connection lost. Reconnecting…
+              Connection lost. Reconnectingâ€¦
             </output>
           )}
           {chat.note && (
@@ -309,6 +312,7 @@ export function ChatPanel({
             helperId={helperId}
             focusSignal={focusSignal}
             suggestions={!running && !draft.trim()}
+            judge={isJudge}
           />
         </div>
       </section>

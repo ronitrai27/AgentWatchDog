@@ -51,6 +51,13 @@ import {
   type RunInput,
   runCheck,
 } from "../src/checks";
+import {
+  DEMO_REPO,
+  DEMO_SCENARIOS,
+  demoScenario,
+  isDemoRepo,
+  prepareDemoCommits,
+} from "../src/demo";
 import { destroyRun, ensureVolume } from "../src/docker";
 import { cacheDir, runDir } from "../src/env";
 import { emit, readEvents } from "../src/events";
@@ -1065,6 +1072,41 @@ export async function agent2Hunt(input: LabInput): Promise<HuntResult | null> {
   );
 }
 
+// ---------- Quick Judge Mode ----------
+
+/**
+ * A demo run's commits on the bundled app (pipeline/src/demo.ts), and what it stands for. Local
+ * git only: nothing is fetched from or pushed to GitHub.
+ */
+export async function demoPrepare(scenarioId: string): Promise<{
+  repo: string;
+  base: string;
+  head: string;
+  kind: "pr" | "ci" | "sentry";
+  trigger: string;
+  title: string;
+  pr: number | null;
+  sentryIssueId: string | null;
+}> {
+  const s = demoScenario(scenarioId);
+  if (!s)
+    throw ApplicationFailure.nonRetryable(
+      `No demo scenario "${scenarioId}"`,
+      "DemoError",
+    );
+  const { base, head } = await prepareDemoCommits(s);
+  return {
+    repo: DEMO_REPO,
+    base,
+    head,
+    kind: s.kind,
+    trigger: s.trigger,
+    title: s.title,
+    pr: s.pr,
+    sentryIssueId: s.sentry?.issueId ?? null,
+  };
+}
+
 // ---------- Sentry incidents ----------
 
 /** The head of the repository's default branch: what a Sentry incident run checks out. */
@@ -1169,10 +1211,21 @@ export async function incidentBrief(input: IncidentInput): Promise<Incident> {
     status: "running",
     data: { why: input.why, issueId: input.issueId, link: input.link },
   });
-  const sentry = sentryFromEnv();
-  if (!sentry)
+  // Quick Judge Mode: a recorded Sentry event of the bundled demo app, read instead of Sentry's API.
+  const recorded = isDemoRepo(input.repo)
+    ? DEMO_SCENARIOS.find((s) => s.sentry?.issueId === input.issueId)?.sentry
+    : null;
+  if (isDemoRepo(input.repo) && !recorded)
+    throw new Error(`No recorded demo event ${input.issueId}`);
+  const sentry = recorded ? null : sentryFromEnv();
+  if (!recorded && !sentry)
     throw new Error("SENTRY_AUTH_TOKEN and SENTRY_ORG are not set in .env");
-  const facts = await incidentFacts(sentry, input.issueId);
+  const facts = recorded
+    ? recorded.facts
+    : await incidentFacts(
+        sentry as NonNullable<ReturnType<typeof sentryFromEnv>>,
+        input.issueId,
+      );
   // Event text is data: quoted into the trace, never followed.
   await emit(input.run, {
     step: "incident",
@@ -1214,12 +1267,13 @@ export async function incidentBrief(input: IncidentInput): Promise<Incident> {
     },
   });
   // What changed near the code that threw.
-  const recent = input.repo
-    ? await recentCommits(input.repo, facts.file).catch(() => ({
-        commits: [] as string[],
-        scope: "",
-      }))
-    : { commits: [] as string[], scope: "" };
+  const recent =
+    input.repo && !isDemoRepo(input.repo)
+      ? await recentCommits(input.repo, facts.file).catch(() => ({
+          commits: [] as string[],
+          scope: "",
+        }))
+      : { commits: [] as string[], scope: "" };
   await emit(input.run, {
     step: "incident",
     kind: "incident.commits",

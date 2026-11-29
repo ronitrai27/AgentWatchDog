@@ -461,6 +461,54 @@ export async function labAbort(state: RunState, why: string): Promise<void> {
       .catch(() => {});
 }
 
+/**
+ * Quick Judge Mode (src/lib/demo-runs.ts): the real pipeline on the bundled demo app with one
+ * planted change. It goes through labChecks like a webhook run, but with no pull request branch,
+ * no base branch and no report target, so nothing can be published or sent anywhere.
+ */
+export async function demoRun(input: {
+  scenario: string;
+  userId: string;
+}): Promise<CheckResult[]> {
+  const d = await steps.demoPrepare(input.scenario);
+  const origin = {
+    source: d.kind === "sentry" ? "sentry" : "github",
+    trigger: d.trigger,
+    invokedBy: "webhook" as const,
+    eventId: `demo:${input.scenario}`,
+    userId: input.userId,
+  };
+  if (d.kind === "sentry" && d.sentryIssueId)
+    return labChecks({
+      repo: d.repo,
+      head: d.head,
+      base: null,
+      pr: null,
+      title: `Sentry: ${d.title}`,
+      profile: "fast",
+      fix: true,
+      origin,
+      incident: {
+        source: "sentry",
+        trigger: d.trigger,
+        why: "a new issue was created (recorded demo event)",
+        issueId: d.sentryIssueId,
+        title: d.title,
+        link: null,
+      },
+    });
+  return labChecks({
+    repo: d.repo,
+    head: d.head,
+    base: d.base,
+    pr: d.pr,
+    title: d.title,
+    profile: "fast",
+    fix: true,
+    origin,
+  });
+}
+
 /** What the Sentry webhook starts a run with (src/lib/rox-runs.ts startIncidentRun). */
 export type IncidentStart = Omit<activities.IncidentInput, "run" | "repo"> & {
   repo: string;

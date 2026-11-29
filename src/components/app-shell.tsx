@@ -112,9 +112,17 @@ const NAV: Item[] = [
     label: "Audit log",
     href: "/home/audit",
     icon: glyph("M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"),
-    soon: true,
   },
 ];
+
+/** Quick Judge Mode only: the trap packs and the demo runs. */
+const TRAPS: Item = {
+  label: "Trap packs",
+  href: "/home/traps",
+  icon: glyph(
+    "M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6zM12 8v5M12 16h.01",
+  ),
+};
 
 const SETTINGS: Item = {
   label: "Settings",
@@ -137,7 +145,7 @@ function NavLink({
       href={item.href}
       onClick={onNavigate}
       aria-current={current ? "page" : undefined}
-      className={`flex h-8 items-center gap-2.5 rounded-md px-2 text-sm font-semibold text-black transition-colors ${
+      className={`flex h-8 items-center gap-2.5 rounded-md px-2 text-sm font-medium text-black transition-colors ${
         current
           ? "border bg-linear-to-r from-white to-green-800/40"
           : "hover:bg-ink/6"
@@ -169,20 +177,21 @@ function Sidebar({
         <ConnectedRepo repo={repo} />
 
         <nav aria-label="Main" className="mt-3 space-y-px">
-          {NAV.map((item) =>
-            item.soon ? (
-              <span
-                key={item.label}
-                aria-disabled="true"
-                className="flex h-8 cursor-not-allowed items-center gap-2.5 rounded-md px-2 text-[13px] text-ink-muted"
-              >
-                {item.icon}
-                {item.label}
-                <span className="ml-auto text-xs">Soon</span>
-              </span>
-            ) : (
-              <NavLink key={item.label} item={item} onNavigate={onNavigate} />
-            ),
+          {(user.isJudge ? [NAV[0] as Item, TRAPS, ...NAV.slice(1)] : NAV).map(
+            (item) =>
+              item.soon ? (
+                <span
+                  key={item.label}
+                  aria-disabled="true"
+                  className="flex h-8 cursor-not-allowed items-center gap-2.5 rounded-md px-2 text-[13px] text-ink-muted"
+                >
+                  {item.icon}
+                  {item.label}
+                  <span className="ml-auto text-xs">Soon</span>
+                </span>
+              ) : (
+                <NavLink key={item.label} item={item} onNavigate={onNavigate} />
+              ),
           )}
         </nav>
 
@@ -249,7 +258,8 @@ export function AppShell({
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   const title =
-    [...NAV, SETTINGS].find((item) => item.href === pathname)?.label ?? "Home";
+    [...NAV, TRAPS, SETTINGS].find((item) => item.href === pathname)?.label ??
+    "Home";
 
   return (
     <div className="min-h-svh bg-paper [--paper:#f8f9f6] md:flex">

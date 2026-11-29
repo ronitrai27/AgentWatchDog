@@ -47,6 +47,8 @@ export type SheetApp = {
   name: string;
   connected: boolean;
   detail: string;
+  /** Quick Judge Mode: a stand-in, never connected; shown as Demo with no Connect link. */
+  demo?: boolean;
 };
 
 const WIDTH = 520;
@@ -1194,6 +1196,7 @@ function Stat({
 // ---------- nothing running ----------
 
 function Empty({ apps, onClose }: { apps: SheetApp[]; onClose: () => void }) {
+  const demo = apps.some((a) => a.demo);
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6">
       <div className="flex flex-col items-center text-center">
@@ -1202,9 +1205,19 @@ function Empty({ apps, onClose }: { apps: SheetApp[]; onClose: () => void }) {
           Nothing is running right now
         </p>
         <p className="mt-1 max-w-xs text-[12.5px] text-ink/60">
-          Rox starts on its own when a trigger fires: a pull request, a failed
-          CI run or a Sentry error. Its steps show here live.
+          {demo
+            ? "Start a demo run, a pull request, a failed CI run or a Sentry error on the bundled app, and its steps show here live."
+            : "Rox starts on its own when a trigger fires: a pull request, a failed CI run or a Sentry error. Its steps show here live."}
         </p>
+        {demo && (
+          <Link
+            href="/home/traps"
+            onClick={onClose}
+            className="mt-3 inline-flex h-8 items-center rounded-md bg-ink px-3 text-[12.5px] font-semibold text-white hover:bg-ink/90"
+          >
+            Open demo runs and trap packs
+          </Link>
+        )}
       </div>
 
       <section className="mt-7">
@@ -1219,7 +1232,11 @@ function Empty({ apps, onClose }: { apps: SheetApp[]; onClose: () => void }) {
                 <p className="text-[13px] font-medium text-ink">{a.name}</p>
                 <p className="truncate text-[11.5px] text-ink/55">{a.detail}</p>
               </div>
-              {a.connected ? (
+              {a.demo ? (
+                <span className="rounded-full bg-ink/7 px-2 py-0.5 text-[11px] font-medium text-ink">
+                  Demo
+                </span>
+              ) : a.connected ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-[11px] font-medium text-green-800">
                   <CheckIcon className="size-3" />
                   Connected
