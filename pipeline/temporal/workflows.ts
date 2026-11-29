@@ -18,9 +18,15 @@ import {
 } from "@temporalio/workflow";
 import type { FixResult } from "../agent/run";
 import type { CheckResult } from "../src/checks";
-// Only types are imported: workflow code runs in Temporal's deterministic sandbox.
+// Only types and pure helpers are imported: workflow code runs in Temporal's deterministic sandbox.
 import type * as activities from "./activities";
 import type { FixInput, LabInput } from "./activities";
+import {
+  deferred,
+  deferTier2,
+  INCIDENT_CHECKS_SKIPPED,
+  splitTiers,
+} from "./tiers";
 
 const steps = proxyActivities<typeof activities>({
   startToCloseTimeout: "30 minutes",
@@ -205,37 +211,61 @@ export async function labChecks(start: LabStart): Promise<CheckResult[]> {
         const installed = await pausable("install", () =>
           steps.labInstall(input, facts),
         );
-        let plan = sharedPlan;
-        if (agent2) {
+        if (agent2)
           await soft(() =>
             pausable("code index", () => steps.agent2Analyze(input, installed)),
           );
-          plan =
-            (await soft(() =>
-              pausable("check plan", () => steps.agent2Plan(input, facts)),
-            )) ?? sharedPlan;
-        }
-        const check = (item: (typeof plan)[number], prior: CheckResult[]) =>
-          agent2
-            ? steps.agent2Check(input, item, facts, installed, prior)
-            : steps.labCheck(input, item, facts, installed, prior);
+        // An incident run already has its failure from production, and Verify checks the fix at
+        // the end; only fall back to the pre-fix checks if reading the incident failed.
+        const skipPreChecks = Boolean(brief && start.fix);
+        if (skipPreChecks) {
+          await steps.labMark(
+            input.run,
+            "checks.skipped",
+            INCIDENT_CHECKS_SKIPPED,
+          );
+        } else {
+          const plan = agent2
+            ? ((await soft(() =>
+                pausable("check plan", () => steps.agent2Plan(input, facts)),
+              )) ?? sharedPlan)
+            : sharedPlan;
+          const check = (item: (typeof plan)[number], prior: CheckResult[]) =>
+            agent2
+              ? steps.agent2Check(input, item, facts, installed, prior)
+              : steps.labCheck(input, item, facts, installed, prior);
 
-        // Checks on the installed copy share one folder, so they run one after another.
-        // Checks on the read-only source run at the same time.
-        const onWork = plan.filter((p) => p.on === "work");
-        const onSource = plan.filter((p) => p.on === "source");
-        // Each check on the work copy sees the results before it (replay needs the test results).
-        await Promise.all([
-          (async () => {
-            for (const item of onWork)
-              results.push(
-                await pausable(item.title, () => check(item, [...results])),
-              );
-          })(),
-          ...onSource.map(async (item) =>
-            results.push(await pausable(item.title, () => check(item, []))),
-          ),
-        ]);
+          // Checks on the installed copy share one folder, so they run one after another.
+          // Tier 1 (lint, TypeScript, tests) runs first; if tests or types fail and a fix will
+          // run, Tier 2 (build, k6, perf-compare, Schemathesis, Toxiproxy) waits for Verify.
+          // Checks on the read-only source run at the same time.
+          const { tier1, tier2 } = splitTiers(
+            plan.filter((p) => p.on === "work"),
+          );
+          const onSource = plan.filter((p) => p.on === "source");
+          await Promise.all([
+            (async () => {
+              for (const item of tier1)
+                results.push(
+                  await pausable(item.title, () => check(item, [...results])),
+                );
+              const skipTier2 = deferTier2({
+                fix: Boolean(start.fix),
+                installed: installed.head,
+                results,
+              });
+              for (const item of tier2) {
+                const next = skipTier2 ? deferred(item) : item;
+                results.push(
+                  await pausable(next.title, () => check(next, [...results])),
+                );
+              }
+            })(),
+            ...onSource.map(async (item) =>
+              results.push(await pausable(item.title, () => check(item, []))),
+            ),
+          ]);
+        }
         // U4: the security hunt, on its own budget. It never decides whether the fix agent runs.
         if (agent2)
           await soft(() =>

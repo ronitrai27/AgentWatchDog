@@ -265,6 +265,114 @@ export type ServiceGates = (files: string[], patch: string) => Promise<Gate[]>;
 const SOURCE_ONLY =
   "the fix may only change source files, so no dependency, Dockerfile or config file changed (enforced by the rules)";
 
+export type TestProgress = {
+  before: number;
+  after: number;
+  fixed: string[];
+  remaining: Failing[];
+};
+
+async function baselineProblem(
+  ws: Workspace,
+  baseline: Baseline,
+): Promise<string | null> {
+  for (const dir of baseline.workspaces) {
+    const cases = await runTests(ws, dir);
+    const before = baseline.passing.filter((t) => t.ws === dir);
+    const gone = before.filter((t) => !cases.some((c) => same(c, t)));
+    if (gone.length)
+      return `${gone.length} tests disappeared, such as "${gone[0]?.name}"`;
+    const broke = before.filter((t) =>
+      cases.some((c) => c.failed && same(c, t)),
+    );
+    if (!broke.length) continue;
+    // Once more, alone: a test that passes now was noise, not this patch.
+    const again = await runTests(ws, dir, [
+      ...new Set(broke.map((t) => t.file)),
+    ]);
+    const real = again.filter((c) => c.failed && broke.some((t) => same(c, t)));
+    if (real.length)
+      return `broke "${real[0]?.name}": ${real[0]?.message.slice(0, 500)}`;
+  }
+  return null;
+}
+
+/**
+ * Checks whether an already-applied, type-clean patch strictly reduced the failing contract tests
+ * (2 of 2 confirmation on fixed tests) while breaking 0 passing baseline tests.
+ */
+export async function measureTestProgress(
+  ws: Workspace,
+  before: Failing[],
+  baseline: Baseline,
+): Promise<TestProgress | null> {
+  if (before.length <= 1) return null;
+  const keyOf = (t: TestId) => `${t.ws}|${t.file}|${t.name}`;
+  const remaining = new Map<string, Failing>();
+  const dirs = [...new Set(before.map((t) => t.ws))];
+  for (let run = 1; run <= 2; run++) {
+    for (const dir of dirs) {
+      const checkList =
+        run === 1
+          ? before.filter((t) => t.ws === dir)
+          : before.filter((t) => t.ws === dir && !remaining.has(keyOf(t)));
+      if (!checkList.length) continue;
+      const cases = await runTests(ws, dir, [
+        ...new Set(checkList.map((t) => t.file)),
+      ]);
+      for (const t of checkList) {
+        const c = cases.find((x) => same(x, t));
+        if (!c) return null;
+        if (c.failed) remaining.set(keyOf(t), { ...t, message: c.message });
+      }
+    }
+    if (remaining.size >= before.length) return null;
+  }
+  if (remaining.size === 0 || remaining.size >= before.length) return null;
+  if ((await baselineProblem(ws, baseline)) !== null) return null;
+  const left = before
+    .map((t) => remaining.get(keyOf(t)))
+    .filter((t): t is Failing => Boolean(t));
+  const fixed = before
+    .filter((t) => !remaining.has(keyOf(t)))
+    .map((t) => t.name);
+  return { before: before.length, after: left.length, fixed, remaining: left };
+}
+
+/**
+ * Verifies a partial patch from an attempt that gave up early: applies to a fresh copy, checks
+ * rules, secrets, SAST and TypeScript (0 type errors), then measures strict test progress.
+ */
+export async function verifyPartialPatch(
+  fresh: Workspace,
+  patch: string,
+  before: Failing[],
+  baseline: Baseline,
+): Promise<TestProgress | null> {
+  if (before.length <= 1) return null;
+  const facts = inspectPatch(patch);
+  if (facts.problems.length > 0) return null;
+  const applied = await fresh.exec(
+    ["git", "-C", fresh.root, "apply", "--whitespace=nowarn", "-"],
+    patch,
+  );
+  if (applied.code !== 0) return null;
+  const leaks = await fresh.exec(
+    ["gitleaks", "stdin", "--no-banner", "--redact"],
+    patch,
+  );
+  if (leaks.code !== 0) return null;
+  const sast = await shell(
+    fresh,
+    'HOME=/tmp semgrep scan --config /opt/rules/registry --config /opt/rules/rox --error --metrics off --disable-version-check --quiet "$@" 2>&1',
+    facts.files,
+    180_000,
+  );
+  if (sast.code !== 0) return null;
+  if ((await typecheck(fresh)) !== null) return null;
+  return measureTestProgress(fresh, before, baseline);
+}
+
 export async function verify(
   fresh: Workspace,
   patch: string,
@@ -365,29 +473,9 @@ export async function verify(
         return null;
       }),
     () =>
-      gate("nothing else broke", "tests", async () => {
-        for (const dir of baseline.workspaces) {
-          const cases = await runTests(fresh, dir);
-          const before = baseline.passing.filter((t) => t.ws === dir);
-          const gone = before.filter((t) => !cases.some((c) => same(c, t)));
-          if (gone.length)
-            return `${gone.length} tests disappeared, such as "${gone[0]?.name}"`;
-          const broke = before.filter((t) =>
-            cases.some((c) => c.failed && same(c, t)),
-          );
-          if (!broke.length) continue;
-          // Once more, alone: a test that passes now was noise, not this patch.
-          const again = await runTests(fresh, dir, [
-            ...new Set(broke.map((t) => t.file)),
-          ]);
-          const real = again.filter(
-            (c) => c.failed && broke.some((t) => same(c, t)),
-          );
-          if (real.length)
-            return `broke "${real[0]?.name}": ${real[0]?.message.slice(0, 500)}`;
-        }
-        return null;
-      }),
+      gate("nothing else broke", "tests", () =>
+        baselineProblem(fresh, baseline),
+      ),
     () =>
       gate("Lint + format (Biome)", "quality", async () => {
         const check = () =>

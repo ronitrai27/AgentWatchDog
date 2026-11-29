@@ -265,20 +265,20 @@ export const engineer = createAgent({
   contextSchema: AgentContext,
   checkpointer: false,
   middleware: [
-    ...rails(1200, 12),
+    ...rails(2500, 16),
     toolCallLimitMiddleware({
       toolName: "edit_file",
-      runLimit: 14,
+      runLimit: 18,
       exitBehavior: "continue",
     }),
     toolCallLimitMiddleware({
       toolName: "run_tests",
-      runLimit: 4,
+      runLimit: 6,
       exitBehavior: "continue",
     }),
     toolCallLimitMiddleware({
       toolName: "run_typecheck",
-      runLimit: 6,
+      runLimit: 8,
       exitBehavior: "continue",
     }),
   ],

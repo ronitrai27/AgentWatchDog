@@ -67,14 +67,18 @@ import {
 import {
   type Baseline,
   type Contract,
+  type Failing,
   InfraError,
+  measureTestProgress,
   runTests,
   type ServiceGates,
   syntaxOnly,
+  type TestProgress,
   typecheck,
   typeErrorCounts,
   type Verdict,
   verify,
+  verifyPartialPatch,
 } from "./gates";
 import { isNetworkError, networkStopReason } from "./net";
 import { type ReportTarget, sendReport } from "./notify";
@@ -237,11 +241,17 @@ export const FixState = new StateSchema({
   ),
   verdict: z.custom<Verdict>().nullable().default(null),
   /**
-   * The last attempt that removed type errors and added none. The next attempt starts from its
-   * patch instead of the clean copy; `errors` is what it left.
+   * The last attempt that strictly reduced failing type errors or failing contract tests without
+   * breaking baseline tests or adding type errors. The next attempt starts from its patch instead
+   * of the clean copy; `errors` and `tests` are what remain to fix.
    */
   progress: z
-    .object({ n: z.number(), patch: z.string(), errors: z.string() })
+    .object({
+      n: z.number(),
+      patch: z.string(),
+      errors: z.string().nullable(),
+      tests: z.custom<Failing[]>().optional(),
+    })
     .nullable()
     .default(null),
   // unknown: an incident Rox diagnosed without finding its cause.
@@ -378,13 +388,17 @@ const failureText = (c: Contract) =>
   ].join("\n\n");
 
 /** The type errors still to fix: those the kept progress left, else those of the code as given. */
-const typeErrorsNow = (state: State) =>
+const typeErrorsNow = (state: State): string | null =>
   state.progress ? state.progress.errors : (state.contract?.typecheck ?? null);
+
+/** The failing tests still to fix: those the kept progress left, else those of the code as given. */
+const testsNow = (state: State): Failing[] =>
+  state.progress?.tests ?? state.contract?.tests ?? [];
 
 /** The failure as it stands now, after any kept progress. */
 const failureNow = (state: State) =>
   failureText({
-    ...(state.contract as Contract),
+    tests: testsNow(state),
     typecheck: typeErrorsNow(state),
   });
 
@@ -1255,7 +1269,10 @@ const investigate: Node = async (state, rt) => {
   const ws = await workspace();
   // The code as it was given plus kept progress, not a refused attempt's edits.
   await startFrom(ws, state);
-  const contract = state.contract as Contract;
+  const currentContract: Contract = {
+    tests: testsNow(state),
+    typecheck: typeErrorsNow(state),
+  };
   // A failed attempt usually means a wrong cause, so the Investigator hears about it first.
   const tried = state.attempts
     .filter((a) => a.n !== state.progress?.n)
@@ -1282,7 +1299,7 @@ const investigate: Node = async (state, rt) => {
       messages: [
         {
           role: "user",
-          content: `${failureNow(state)}${state.progress ? `\n\n(The working copy already has attempt ${state.progress.n}'s kept edits, which fixed part of the type errors; the errors above are what is left.)` : ""}${await testSource(ws, contract)}${change}${sentry}${doubts}${warning}`,
+          content: `${failureNow(state)}${state.progress ? `\n\n(The working copy already has attempt ${state.progress.n}'s kept edits, which fixed part of the failures without breaking anything else; the failures above are what is left.)` : ""}${await testSource(ws, currentContract)}${change}${sentry}${doubts}${warning}`,
         },
       ],
     },
@@ -1378,6 +1395,7 @@ const refuse = async (
   last: Attempt,
   by: string,
   failed: string,
+  testProgress: TestProgress | null = null,
 ): Promise<Command<unknown, Partial<State>, Nodes>> => {
   const attempts = [{ ...last, by, failed }];
   // Type errors before and after this attempt. Fewer known errors, and none added in edited files:
@@ -1391,14 +1409,34 @@ const refuse = async (
       )
     : null;
   const progress = cmp?.progress
-    ? { n: last.n, patch: last.patch, errors: failed }
-    : state.progress;
+    ? { n: last.n, patch: last.patch, errors: failed, tests: testsNow(state) }
+    : testProgress
+      ? {
+          n: last.n,
+          patch: last.patch,
+          errors: null,
+          tests: testProgress.remaining,
+        }
+      : state.progress;
   if (cmp?.measurable)
     await emit(ctx.run, {
       step: "route",
       kind: "type_errors.compared",
       title: `Type errors ${cmp.before} → ${cmp.after}${cmp.cleared.length ? `, cleared ${cmp.cleared.join(", ")}` : ""}${cmp.revealed.length ? `, revealed in ${cmp.revealed.join(", ")}` : ""}${cmp.added.length ? `, new or more in ${cmp.added.join(", ")}` : ""}: ${cmp.progress ? `attempt ${last.n} is kept` : "not kept"}`,
       status: cmp.progress ? "pass" : "fail",
+    });
+  if (testProgress)
+    await emit(ctx.run, {
+      step: "route",
+      kind: "test_progress.compared",
+      title: `Failing tests ${testProgress.before} → ${testProgress.after}, fixed ${testProgress.fixed.length} (${testProgress.fixed.slice(0, 3).join(", ")}), 0 regressions: attempt ${last.n} is kept`,
+      status: "pass",
+      data: {
+        before: testProgress.before,
+        after: testProgress.after,
+        fixed: testProgress.fixed,
+        remaining: testProgress.remaining.map((t) => t.name),
+      },
     });
   if (last.n >= MAX_ATTEMPTS)
     return new Command({
@@ -1421,6 +1459,24 @@ const refuse = async (
       data: { next, goto, ...cmp },
     });
     return new Command({ update: { attempts, progress }, goto });
+  }
+  if (testProgress) {
+    await emit(ctx.run, {
+      step: "route",
+      kind: "decision",
+      title: `After attempt ${last.n} (refused by ${by}): keep_fix_and_investigate (${testProgress.after} failing tests left)`,
+      data: {
+        next: "keep_fix_and_investigate",
+        goto: "investigate",
+        before: testProgress.before,
+        after: testProgress.after,
+        fixed: testProgress.fixed,
+      },
+    });
+    return new Command({
+      update: { attempts, progress },
+      goto: "investigate",
+    });
   }
   const f = state.findings;
   const compared = cmp?.measurable
@@ -1484,7 +1540,7 @@ const fix: Node = async (state, rt) => {
     )
     .join("\n\n");
   const kept = state.progress
-    ? `\n\nThe working copy ALREADY HAS the edits of attempt ${state.progress.n}, kept because they removed type errors and added none in the files they touched (files: ${inspectPatch(state.progress.patch).files.join(", ")}). Do not redo or undo them. These errors remain, fix them:\n${state.progress.errors}`
+    ? `\n\nThe working copy ALREADY HAS the edits of attempt ${state.progress.n}, kept because they fixed part of the failures without breaking anything else (files: ${inspectPatch(state.progress.patch).files.join(", ")}). Do not redo or undo them — fix only the remaining failures shown above.`
     : "";
   const lessons = history
     ? `\n\nEarlier attempts:\n${history}${state.progress ? "" : "\n\nThe working copy is back to the code as given: no earlier attempt's edits are in it. Make every edit the fix needs in this attempt, including the ones an earlier attempt got right."}`
@@ -1562,14 +1618,36 @@ Workspaces: ${state.workspaces.join(", ")}${prFilesNote(state.change)}${lessons}
     failed: null,
     by: null,
   };
-  if (answer?.outcome !== "fixed")
+  if (answer?.outcome !== "fixed") {
+    let partial: TestProgress | null = null;
+    if (
+      n < MAX_ATTEMPTS &&
+      facts.problems.length === 0 &&
+      testsNow(state).length > 1 &&
+      state.baseline
+    ) {
+      const copy = await ctx.fresh();
+      try {
+        if (state.repro) await keepRepro(copy, state.repro);
+        partial = await verifyPartialPatch(
+          copy,
+          patch,
+          testsNow(state),
+          state.baseline,
+        );
+      } finally {
+        await copy.close();
+      }
+    }
     return refuse(
       ctx,
       state,
       made,
       "the Engineer",
       answer?.summary ?? "no answer",
+      partial,
     );
+  }
   // "fixed" is only believed with a clean type check, run here by code on the working copy.
   const left = await typecheck(ws);
   await emit(run, {
@@ -1617,12 +1695,20 @@ const verifyNode: Node = async (state, rt) => {
     if (verdict.infra) throw new InfraError(verdict.gates.at(-1)?.detail);
     if (verdict.ok) return new Command({ update: { verdict }, goto: "judge" });
     const bad = verdict.gates.find((g) => !g.ok);
+    const partial =
+      last.n < MAX_ATTEMPTS &&
+      bad?.name.startsWith("failing tests pass") &&
+      testsNow(state).length > 1 &&
+      state.baseline
+        ? await measureTestProgress(copy, testsNow(state), state.baseline)
+        : null;
     return await refuse(
       ctx,
       state,
       last,
       `Verify ("${bad?.name}")`,
       bad?.detail ?? "",
+      partial,
     );
   } finally {
     await copy.close();
